@@ -40,6 +40,8 @@ public sealed class World : IDisposable
         Mail = characters as IMailStore;
         ItemValues = new ItemValues(items);
         Traders = new Systems.MarketTraders(this);
+        Standings = new Systems.LocalRankings(this);
+        Exchange = new Systems.LocalExchange(this);
         _rates = config.Rates;
         MobAi = config.MobAi;
         Parties = new Systems.Parties(this);
@@ -115,6 +117,8 @@ public sealed class World : IDisposable
     /// <summary>Item values (the repair cost and crafting numbers of stage 6), worked out from items.xml and cached.</summary>
     public ItemValues ItemValues { get; }
     public Systems.MarketTraders Traders { get; }
+    public Systems.LocalRankings Standings { get; }
+    public Systems.LocalExchange Exchange { get; }
 
     /// <summary>The marketplace's orders (stage 6d): the repository's own when it has one (SQLite); null = no market (every list is empty).</summary>
     public IMarketStore? Market { get; init; }
@@ -700,7 +704,10 @@ public sealed class World : IDisposable
         // report's 1-2 s ticks named only "sessions and saves", which held all of them).
         foreach (var map in Maps.Maps)
             foreach (var player in map.Players.Values)
+            {
                 player.Session.UpdateKeepalive(now);
+                if (Config.LocalEconomy) player.Session.UpdateEconomy(now);
+            }
         Profile.Mark("keepalives");
         Parties.Update(now); // party invitations that time out, members whose cluster change never arrived
         Profile.Mark("parties");

@@ -488,6 +488,9 @@ public sealed class GoalLog
 
     /// <summary>StageR gold: the caps of the gold rewards of play (Systems.GoldRewards; in this JSON column, so they survive a restart).</summary>
     public GoldLog? Gold { get; set; }
+    public LocalFame? Ranking { get; set; }
+    public LocalGoldOrder? BuyGold { get; set; }
+    public LocalGoldOrder? SellGold { get; set; }
 
     /// <summary>
     /// StageR lore: the lore.xml uniquenames of the lore snippets this character claimed (Systems.LoreSnippets; per character [infer]: the
@@ -510,6 +513,7 @@ public sealed class GoalLog
         FactionCampaign = FactionCampaign?.Clone(),
         Conqueror = Conqueror?.Clone(),
         Gold = Gold?.Clone(),
+        Ranking = Ranking?.Copy(), BuyGold = BuyGold, SellGold = SellGold,
         Lore = new(Lore ?? [], StringComparer.Ordinal),
         PremiumUntil = PremiumUntil,
     };

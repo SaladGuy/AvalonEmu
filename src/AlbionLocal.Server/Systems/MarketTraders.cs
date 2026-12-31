@@ -100,6 +100,35 @@ public sealed class MarketTraders(World world)
         return Math.Max(item * 4.0, anchor * Math.Pow(2.10, tier) * enchant);
     }
 
+    private long Midpoint(ItemTemplate t, int q, double basePrice, uint draw)
+    {
+        double quality = q switch { 2 => 1.15, 3 => 1.35, 4 => 1.7, 5 => 2.4, _ => 1 };
+        double center = basePrice * quality * (0.95 + draw % 11 / 100.0);
+        if (world.Config.BmBuyFactor > 0 && BlackMarket.Buys(world,t))
+            center = Math.Max(center, BlackMarket.UnitPrice(world,t,q) / (double)Pricing.A7m * 1.18);
+        return Money(Math.Max(4, center));
+    }
+
+    // Read the same deterministic fair price without instantiating or activating an order book.
+    public long Estimate(string location, ItemTemplate t, int quality = 1)
+    {
+        if (t.Index < 1 || !t.CanCreate || Flag(t,"tradable") || Flag(t,"showinmarketplace")
+            || t.Name.Contains("TUTORIAL",StringComparison.OrdinalIgnoreCase) || t.Name.Contains("QUEST",StringComparison.OrdinalIgnoreCase)) return 0;
+        var q = t.IsEquipment ? Math.Clamp(quality,1,5) : 1;
+        if (Tradable(t))
+        {
+            long slot = (UtcNow().Ticks - Epoch.Ticks) / Period;
+            int city = location.Length == 4 && location.All(char.IsAsciiDigit) ? int.Parse(location) : 0;
+            long code = slot * Round + city * Stride + t.Index * 15L + (q-1)*3 + 1;
+            return Midpoint(t,q,Base(t),Hash(code));
+        }
+        // Some normally tradable items (including starter tools) have no active quotes.
+        double basis = world.ItemValues.Of(t);
+        if (basis > 0) return Money(basis * (t.IsEquipment ? 9 : 4) * (1 + 0.15 * (q-1)));
+        return t.IsEquipment && t.Tier is >= 1 and <= 8 && t.Name.StartsWith($"T{t.Tier}_",StringComparison.Ordinal)
+            ? Money(Base(t)) : 0;
+    }
+
     private static long Id(Book book, int item, int q, bool sell) =>
         book.Window * Round + book.Code * Stride + item * 15L + (q - 1) * 3 + (book.Black ? 2 : sell ? 0 : 1);
 
@@ -153,11 +182,7 @@ public sealed class MarketTraders(World world)
                 }
                 // Normal goods and one rotating premium quality per equipment type.
                 if (q > 1 && q != 2 + Hash(Id(book,t.Index,1,false)) % (max-1)) continue;
-                double quality = q switch { 2 => 1.15, 3 => 1.35, 4 => 1.7, 5 => 2.4, _ => 1 };
-                double center = basePrice * quality * (0.95 + draw % 11 / 100.0);
-                if (world.Config.BmBuyFactor > 0 && BlackMarket.Buys(world,t))
-                    center = Math.Max(center, BlackMarket.UnitPrice(world,t,q) / (double)Pricing.A7m * 1.18);
-                long mid = Money(Math.Max(4, center));
+                long mid = Midpoint(t,q,basePrice,draw);
                 book.Fair[(t.Index,q)] = mid;
                 int cap = t.IsEquipment ? Math.Max(1, 10 - t.Tier - q) : Math.Clamp(t.MaxStackSize, 1, 300);
                 var bid = Math.Min(mid - Pricing.A7m, Money(mid / (double)Pricing.A7m * (0.84 + Hash(code + 13) % 5 / 100.0)));

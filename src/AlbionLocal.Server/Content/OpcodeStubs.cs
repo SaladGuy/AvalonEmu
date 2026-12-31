@@ -148,6 +148,14 @@ public sealed class OpcodeStubs
                 }
                 if (handlerOf(code) is { } handler)
                 {
+                    // Allow an in-place binary upgrade with the original fc250de content file.
+                    // Only these exact empty placeholders have been retired. Custom values still fail validation.
+                    if (code == OperationCodes.RequestEstimatedMarketValue && op.Value.ValueKind == JsonValueKind.String
+                        && op.Value.GetString() == IgnoreKind) continue;
+                    if ((code is OperationCodes.GoldMarketGetInfos or OperationCodes.GoldMarketGetAverageInfo
+                        or OperationCodes.GoldMarketGetBuyOffer or OperationCodes.GoldMarketGetSellOffer
+                        or OperationCodes.GetRank or OperationCodes.AuctionGetLowestOfferPrices or OperationCodes.GetShopTilesForCategory)
+                        && op.Value.ValueKind == JsonValueKind.Object && !op.Value.EnumerateObject().Any()) continue;
                     errors.Add($"{op.Name} is handled by {handler}: the stub would never be sent, remove it");
                     continue;
                 }

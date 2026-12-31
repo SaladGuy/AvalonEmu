@@ -472,6 +472,8 @@ public sealed record ServerConfig
     /// </summary>
     public double BmBuyFactor { get; init; }
 
+    public bool LocalEconomy { get; init; }
+    public bool LocalShop { get; init; } = true;
     public bool SimulatedMarkets { get; init; }
     public bool MatchPlayerOrders { get; init; } = true;
     public bool DynamicBlackMarket { get; init; } = true;
@@ -803,7 +805,7 @@ public sealed record ServerConfig
     /// <summary>The values <see cref="ServerPreset.Pve"/> gives the keys a config leaves out (see <see cref="Preset"/>).</summary>
     public static ServerConfig PveDefaults { get; } = new()
     {
-        Preset = ServerPreset.Pve, SimulatedMarkets = true, PvpMode = PvpMode.Consensual, PvpLethalDeath = false, PvePartyRevive = true, PvpFullLoot = false, PvpKnockdownWear = 0,
+        Preset = ServerPreset.Pve, LocalEconomy = true, SimulatedMarkets = true, PvpMode = PvpMode.Consensual, PvpLethalDeath = false, PvePartyRevive = true, PvpFullLoot = false, PvpKnockdownWear = 0,
         ZoneItemPowerCap = false, FightWear = 0, PvpRedLockMinutes = 0, LootBlackMarketChance = 0.15, LootBlackMarketSoftCap = 4, LootTierCap = true, ChestsPoiLimit = 0, BmBuyFactor = 5,
         NewCharacters = NewCharacterProgression.UnlockAll, LogoutTime = TimeSpan.FromSeconds(10),
         // The server's own content as content/*.json has it (official audit 2026-10-26).
@@ -1421,6 +1423,8 @@ public sealed record ServerConfig
                 Crates = Flag("Smugglers:Crates", d.Smugglers.Crates),
                 NetworkMarket = Flag("Smugglers:NetworkMarket", d.Smugglers.NetworkMarket),
             },
+            LocalEconomy = Flag("LocalEconomy:Enabled",d.LocalEconomy),
+            LocalShop = Flag("LocalEconomy:Shop",true),
             SimulatedMarkets = Flag("MarketSimulation:Enabled", d.SimulatedMarkets),
             MatchPlayerOrders = Flag("MarketSimulation:MatchPlayerOrders", true),
             DynamicBlackMarket = Flag("MarketSimulation:DynamicBlackMarket", true),

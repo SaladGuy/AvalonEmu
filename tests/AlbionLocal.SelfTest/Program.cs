@@ -115,6 +115,7 @@ tests.AddRange(PvpGoalTest.All);
 tests.AddRange(GuildGoalTest.All);
 tests.AddRange(BlackMarketTest.All);
 tests.AddRange(MarketTradersTest.All);
+tests.AddRange(MarketTradersTest.EconomyChecks);
 tests.AddRange(BotNavTest.All);
 tests.AddRange(BotTest.All);
 tests.AddRange(BotSocialTest.All);
