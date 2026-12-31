@@ -14,7 +14,8 @@ namespace AlbionLocal.Server.Systems;
 /// dearest). The amount an order shows is what the character may still sell today under Bm:DailyLimit (at most <see
 /// cref="Stock"/>); an order the rest cannot pay is left out. Owner Guid.Empty (nobody collects the items), ids <see
 /// cref="FirstId"/> + item id × 8 + quality. The Black Market's orders live at a location of their own (<see cref="Location"/>),
-/// apart from the city's marketplace.
+/// apart from the city's marketplace. With dynamic trading enabled MarketTraders supplies the finite bids,
+/// using the same eligibility, value anchor and daily limit.
 /// </summary>
 public static class BlackMarket
 {
@@ -45,7 +46,8 @@ public static class BlackMarket
     public static bool IsLocation(string location) => location.StartsWith(Prefix, StringComparison.Ordinal);
 
     /// <summary>Whether <paramref name="o"/> is one of the buyer's orders.</summary>
-    public static bool Owns(MarketOrder o) => o.Owner == Guid.Empty && o.Id > FirstId && o.Id < EndId;
+    public static bool Owns(MarketOrder o) => o.Owner == Guid.Empty && o.Id > FirstId && o.Id < EndId
+        || MarketTraders.Owns(o) && IsLocation(o.Location);
 
     /// <summary>The Black Market day of <paramref name="utc"/> (from <see cref="ResetHour"/> UTC).</summary>
     public static int Day(DateTime utc) => DateOnly.FromDateTime(utc.AddHours(-ResetHour)).DayNumber;
@@ -85,6 +87,12 @@ public static class BlackMarket
     {
         if (!IsLocation(location) || type != MarketOrder.Request || world.Config.BmBuyFactor <= 0) return [];
         var left = Left(world, c, DateTime.UtcNow);
+        if (world.Traders.BlackEnabled)
+        {
+            world.Traders.Visit(location);
+            return world.Traders.List(location,type).Where(o => o.UnitPrice <= left)
+                .Select(o => o with { Amount = (int)Math.Min(o.Amount, left / o.UnitPrice) });
+        }
         var types = Bought.GetValue(world.Items, items => [.. items.All.Where(t => Buys(world, t))]);
         return types.SelectMany(t => Enumerable.Range(1, MaxQuality).Select(q => (Type: t, Quality: q, Unit: UnitPrice(world, t, q))))
             .Where(x => x.Unit > 0 && left / x.Unit > 0)
@@ -94,6 +102,13 @@ public static class BlackMarket
     /// <summary>The buyer's order <paramref name="id"/> at <paramref name="location"/> for <paramref name="c"/>; null = none.</summary>
     public static MarketOrder? Order(World world, Character c, long id, string location)
     {
+        if (world.Traders.BlackEnabled && IsLocation(location))
+        {
+            world.Traders.Visit(location);
+            if (world.Traders.Find(location,id) is not { Type: MarketOrder.Request } order) return null;
+            var count = Left(world,c,DateTime.UtcNow) / order.UnitPrice;
+            return count > 0 ? order with { Amount = (int)Math.Min(order.Amount, count) } : null;
+        }
         if (id <= FirstId || id >= EndId || (id - FirstId) % 8 is < 1 or > MaxQuality
             || world.Items[(int)((id - FirstId) / 8)] is not { } t || !Buys(world, t)) return null;
         return Orders(world, c, location, MarketOrder.Request).FirstOrDefault(o => o.Id == id);

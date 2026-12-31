@@ -31,7 +31,7 @@ public sealed partial class WorldSession
     public const int LoadoutFetchOk = 0, LoadoutFetchInventoryFull = 3;
 
     /// <summary>One offer of a loadout answer: its slot key, the amount to buy and the unit price shown.</summary>
-    internal sealed record LoadoutOffer(long OrderId, byte Slot, int Amount, long UnitPrice);
+    internal sealed record LoadoutOffer(long OrderId, byte Slot, int Amount, long UnitPrice, MarketOrder Quoted);
 
     /// <summary>The last AuctionGetLoadoutOffers / AuctionBuyLoadoutOffer answer of this session: its market and the offers it showed.</summary>
     internal sealed record LoadoutProposal(string Location, Loadout Loadout, int Count, Dictionary<long, LoadoutOffer> Offers);
@@ -69,13 +69,14 @@ public sealed partial class WorldSession
         var picked = new List<LoadoutOffer>();
         var left = need.Amount;
         foreach (var o in Expire(world.Market!.Orders(location, MarketOrder.Offer))
+                     .Concat(world.Traders.List(location,MarketOrder.Offer))
                      .Where(o => o.Owner != player.Character.Id && o.Amount > 0 && o.ItemName.Equals(need.Item, StringComparison.OrdinalIgnoreCase)
                          && QualityFits(o.Quality, need.Quality, need.Preference))
                      .OrderBy(o => o.UnitPrice).ThenBy(o => o.Id))
         {
             if (left <= 0) break;
             var take = Math.Min(left, o.Amount);
-            picked.Add(new LoadoutOffer(o.Id, need.Slot, take, o.UnitPrice));
+            picked.Add(new LoadoutOffer(o.Id, need.Slot, take, o.UnitPrice, o));
             left -= take;
         }
         return picked;
@@ -94,7 +95,7 @@ public sealed partial class WorldSession
             var picked = Cheapest(player, location, need).Where(o => !offers.ContainsKey(o.OrderId)).ToList();
             foreach (var o in picked) offers[o.OrderId] = o;
             slots.Add(need.Slot);
-            dtos.Add([.. picked.Select(o => Dto(world.Market!.Order(o.OrderId)! with { Amount = o.Amount }, finished: false))]);
+            dtos.Add([.. picked.Select(o => Dto(o.Quoted with { Amount = o.Amount }, finished: false))]);
             amounts.Add([.. picked.Select(o => (short)Math.Min(short.MaxValue, o.Amount))]);
         }
         _loadoutProposal = new LoadoutProposal(location, loadout, count, offers);
@@ -106,7 +107,7 @@ public sealed partial class WorldSession
     private AlbionResponse? AuctionGetLoadoutOffers(AuctionGetLoadoutOffersRequest req)
     {
         if (Player is not { } player) return null;
-        if (MarketAt(player, req.bqs) is not { } location)
+        if (MarketAt(player, req.bqs) is not { } location || BlackMarket.IsLocation(location))
             return WithCode(RefuseMarket(player, OperationCodes.AuctionGetLoadoutOffers, $"object {req.bqs} is no marketplace here",
                 new AuctionGetLoadoutOffersResponse().FillEmpty()), LoadoutOffersUnavailable);
         if (Loadouts(req.box)?.FirstOrDefault(l => l.Id == req.boy) is not { } loadout)
@@ -145,7 +146,7 @@ public sealed partial class WorldSession
         foreach (var id in ids)
         {
             if (!proposal.Offers.TryGetValue(id, out var shown)) return RefuseMarket(player, op, $"offer {id} was not in the answer", empty);
-            if (world.Market!.Order(id) is { Type: MarketOrder.Offer } o && o.Location == location && o.Expires > DateTime.UtcNow
+            if ((world.Market!.Order(id) ?? world.Traders.Find(location,id)) is { Type: MarketOrder.Offer } o && o.Location == location && o.Expires > DateTime.UtcNow
                 && o.UnitPrice == shown.UnitPrice && o.Amount >= shown.Amount && o.Owner != player.Character.Id)
                 lines.Add((o, shown));
             else stale.Add(shown.Slot);
@@ -174,14 +175,16 @@ public sealed partial class WorldSession
         {
             foreach (var ((o, shown), (_, proceeds, seller)) in lines.Zip(payouts))
             {
-                b.SetAmount(o.Id, o.Amount - shown.Amount);
+                if (MarketTraders.Owns(o)) b.UseQuote(o,shown.Amount);
+                else b.SetAmount(o.Id, o.Amount - shown.Amount);
                 if (!fetch)
                     b.AddFinished(new MarketFinished(0, player.Character.Id, o.Id, MarketOrder.Offer, location, o.ItemName, o.Quality, shown.Amount,
                         o.UnitPrice, 0, now, o.Expires, o.Reference, o.Item is { } i ? i with { Count = shown.Amount } : null));
-                if (seller is null) b.Credit(o.Owner, proceeds);
+                if (seller is null && !MarketTraders.Owns(o)) b.Credit(o.Owner, proceeds);
                 b.AddSale(new MarketSale(location, o.ItemName, o.Quality, shown.Amount, o.UnitPrice, now));
             }
         });
+        foreach (var (o, shown) in lines) world.Traders.Commit(o,shown.Amount);
         Wallet.TrySpend(player, total, $"loadout '{proposal.Loadout.Name}' from the market");
         if (fetch)
         {
@@ -195,7 +198,7 @@ public sealed partial class WorldSession
         }
         foreach (var ((o, shown), (_, proceeds, seller)) in lines.Zip(payouts))
         {
-            if (shown.Amount == o.Amount) Mailer.MarketNotice(world, o with { Amount = 0 }, finished: true);
+            if (shown.Amount == o.Amount && !MarketTraders.Owns(o)) Mailer.MarketNotice(world, o with { Amount = 0 }, finished: true);
             if (seller is null) continue;
             Wallet.Credit(seller, proceeds, string.Create(CultureInfo.InvariantCulture, $"{shown.Amount} x {o.ItemName} sold on the market"));
             world.Saves.SaveNow(seller.Character);
@@ -247,7 +250,7 @@ public sealed partial class WorldSession
             var slot = Enumerable.Range(0, bag.Size).FirstOrDefault(s => bag[s]?.Id == items[i], -1);
             int amount = amounts[i];
             if (slot < 0 || bag[slot] is not { } item) continue;
-            if ((world.Market!.Order(orders[i]) ?? JournalMerchant.Order(world, orders[i], location) ?? BlackMarket.Order(world, player.Character, orders[i], location))
+            if ((world.Market!.Order(orders[i]) ?? JournalMerchant.Order(world, orders[i], location) ?? TradingBid(player, location, orders[i]))
                     is not { Type: MarketOrder.Request } request
                 || request.Location != location || request.Expires <= DateTime.UtcNow || request.Owner == player.Character.Id
                 || !item.Template.Name.Equals(request.ItemName, StringComparison.OrdinalIgnoreCase) || item.Quality < request.Quality

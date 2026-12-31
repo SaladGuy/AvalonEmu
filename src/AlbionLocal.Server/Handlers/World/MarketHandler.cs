@@ -27,7 +27,7 @@ namespace AlbionLocal.Server.Network;
 /// expires or is aborted mails its owner the client's SUMMARY notice (<see cref="Mailer.MarketNotice"/>, stageJ mail SPEC §3). The lists filter and page as <see cref="MarketFilter"/>. Every answer has RC 0 officially; a refusal
 /// here is RC <see cref="MarketRefused"/>. The journal merchant's standing orders (<see cref="JournalMerchant"/>, stageH journals) list,
 /// sell and buy as the players' orders, without a store row and without an owner to pay; so do the Black Market buyer's
-/// (<see cref="BlackMarket"/>, stageH blackmarket SPEC) at the Black Market building, where players place no orders.
+/// (<see cref="BlackMarket"/>, stageH blackmarket SPEC) at the Black Market building. PvE traders can fill standing gear offers.
 /// </summary>
 public sealed partial class WorldSession
 {
@@ -52,8 +52,16 @@ public sealed partial class WorldSession
     private string? MarketAt(Player player, long building)
     {
         if (world.Market is null || player.Map is not { } map) return null;
-        if (building == 0) return map.TutorialOwner is null ? map.Cluster : map.InstanceKey;
+        if (building == 0)
+        {
+            if (world.Traders.Enabled && map.TutorialOwner is null
+                && map.Objects.Values.OfType<Building>().Any(b => b.Template.Kind == "marketplacebuilding"))
+                world.Traders.Visit(map.Cluster);
+            return map.TutorialOwner is null ? map.Cluster : map.InstanceKey;
+        }
         if (!map.Objects.TryGetValue(building, out var o) || o is not Building b) return null;
+        if (b.Template.Kind == "marketplacebuilding" && map.TutorialOwner is null)
+            world.Traders.Visit(map.Cluster);
         return b.Template.Kind switch { "marketplacebuilding" => map.TutorialOwner is null ? map.Cluster : map.InstanceKey, "blackmarketbuilding" => BlackMarket.Location(map.Cluster),
             "smugglermarketbuilding" => world.Smugglers.MarketLocation(map.Cluster), _ => null }; // stageR: a den's Smuggler's Market
     }
@@ -61,6 +69,12 @@ public sealed partial class WorldSession
     /// <summary>The fees of <paramref name="location"/>: a smugglers' market sets up at gamedata's smugglersetupfee (1.5 %), every other at setupfee (2.5 %).</summary>
     private EconomySettings FeesAt(string location) =>
         Smugglers.IsMarket(location) ? world.Economy with { MarketSetupFee = world.Economy.SmugglerSetupFee } : world.Economy;
+
+    private IEnumerable<MarketOrder> TradingOrders(Player player,string location,string type) =>
+        BlackMarket.IsLocation(location) ? BlackMarket.Orders(world,player.Character,location,type) : world.Traders.List(location,type);
+
+    private MarketOrder? TradingBid(Player player,string location,long id) =>
+        BlackMarket.IsLocation(location) ? BlackMarket.Order(world,player.Character,id,location) : world.Traders.Find(location,id);
 
     private AlbionResponse? RefuseMarket(Player player, OperationCodes op, string why, AlbionResponse? answer = null)
     {
@@ -127,6 +141,7 @@ public sealed partial class WorldSession
     private (string[] Page, bool More) OpenOrders(Player player, long building, string type, MarketFilter filter)
     {
         if (MarketAt(player, building) is not { } location) return ([], false);
+        if (BlackMarket.IsLocation(location) && type == MarketOrder.Offer) return ([],false);
         var known = ShopCategories.GetValue(world.Items, items => items.All
             .SelectMany(t => ShopCategoryLevels.Select(l => t.Attrs.GetValueOrDefault(l))).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
         var categories = filter.Categories.Where(c => !string.IsNullOrEmpty(c) && known.Contains(c)).ToList();
@@ -137,7 +152,7 @@ public sealed partial class WorldSession
         var (quality, tier, enchantment) = (Number(filter.Quality), Number(filter.Tier), Number(filter.Enchantment));
         var open = Expire(world.Market!.Orders(location, type)).Concat(JournalMerchant.Orders(world, location, type))
             .Concat(TutorialMerchant.Orders(player, location, type))
-            .Concat(BlackMarket.Orders(world, player.Character, location, type))
+            .Concat(TradingOrders(player, location, type))
             .Select(o => (Order: o, Item: world.Items.Find(o.ItemName)))
             .Where(x => x.Item is { } t && (types is null || types.Contains(t.Index))
                 && categories.All(c => ShopCategoryLevels.Any(l => string.Equals(t.Attrs.GetValueOrDefault(l), c, StringComparison.OrdinalIgnoreCase)))
@@ -224,15 +239,21 @@ public sealed partial class WorldSession
     {
         if (Player is not { } player) return null;
         if (MarketAt(player, req.bqs) is not { } location) return RefuseMarket(player, OperationCodes.AuctionCreateOffer, $"object {req.bqs} is no marketplace here");
-        // The Black Market buys only through its own orders (SPEC §3 [choice]): a sell order there would never be bought. The
-        // client offers the button, and what it shows for RC 1 is unknown (SPEC C-BM2), so a system chat line says why.
-        if (BlackMarket.IsLocation(location))
+        // The fixed buyer only takes immediate sales. The simulator can also settle a resting offer.
+        bool black = BlackMarket.IsLocation(location);
+        if (black && (!world.Traders.BlackEnabled || !world.Config.MatchPlayerOrders))
         {
             SendCommandReply("The Black Market takes no sell orders: sell into its buy orders instead.", error: true);
             return RefuseMarket(player, OperationCodes.AuctionCreateOffer, "no sell orders at the Black Market");
         }
         var bag = player.Inventory.Bag;
         if (bag.Find(req.bn6) is not { } item) return RefuseMarket(player, OperationCodes.AuctionCreateOffer, $"item object {req.bn6} is not in the inventory");
+        if (black)
+        {
+            if (!BlackMarket.Buys(world,item.Template))
+                return RefuseMarket(player, OperationCodes.AuctionCreateOffer, "the Black Market only takes eligible T4-T8 gear");
+            world.Traders.Visit(location);
+        }
         var amount = req.bn5 <= 0 ? item.Count : req.bn5;
         if (amount > item.Count || req.bn7 <= 0)
             return RefuseMarket(player, OperationCodes.AuctionCreateOffer, $"{amount} of {item.Count} x {item.Template.Name} at {req.bn7}");
@@ -301,7 +322,8 @@ public sealed partial class WorldSession
     {
         if (Player is not { } player) return null;
         if (MarketAt(player, req.bqs) is not { } location) return RefuseMarket(player, OperationCodes.AuctionBuyOffer, $"object {req.bqs} is no marketplace here");
-        if ((world.Market!.Order(req.bn3) ?? JournalMerchant.Order(world, req.bn3, location) ?? TutorialMerchant.Order(player, req.bn3, location)) is not { Type: MarketOrder.Offer } offer
+        if (BlackMarket.IsLocation(location)) return RefuseMarket(player,OperationCodes.AuctionBuyOffer,"the Black Market buys equipment only");
+        if ((world.Market!.Order(req.bn3) ?? world.Traders.Find(location, req.bn3) ?? JournalMerchant.Order(world, req.bn3, location) ?? TutorialMerchant.Order(player, req.bn3, location)) is not { Type: MarketOrder.Offer } offer
             || offer.Location != location || offer.Expires <= DateTime.UtcNow)
             return RefuseMarket(player, OperationCodes.AuctionBuyOffer, $"no open offer {req.bn3} here");
         if (req.bn2 <= 0 || req.bn2 > offer.Amount) return RefuseMarket(player, OperationCodes.AuctionBuyOffer, $"{req.bn2} of {offer.Amount} left");
@@ -309,16 +331,18 @@ public sealed partial class WorldSession
         var price = checked(offer.UnitPrice * req.bn2);
         if (player.Character.Silver < price) return RefuseMarket(player, OperationCodes.AuctionBuyOffer, "not enough silver");
         var proceeds = price - Pricing.MarketTax(price, world.Economy, Premium.TaxFactor(world, offer.Owner)); // the seller's premium halves it
-        var npc = JournalMerchant.Owns(offer) || TutorialMerchant.Owns(offer); // NPC stock is private/standing, with no seller payment
+        var npc = JournalMerchant.Owns(offer) || TutorialMerchant.Owns(offer) || MarketTraders.Owns(offer);
         var seller = npc ? null : OnlinePlayer(offer.Owner);
         world.Market.Batch(b =>
         {
             if (!npc) b.SetAmount(offer.Id, offer.Amount - req.bn2);
+            else if (MarketTraders.Owns(offer)) b.UseQuote(offer, req.bn2);
             b.AddFinished(new MarketFinished(0, player.Character.Id, offer.Id, MarketOrder.Offer, location, offer.ItemName, offer.Quality, req.bn2,
                 offer.UnitPrice, 0, DateTime.UtcNow, offer.Expires, offer.Reference, offer.Item is { } i ? i with { Count = req.bn2 } : null));
             if (!npc && seller is null) b.Credit(offer.Owner, proceeds);
             b.AddSale(new MarketSale(location, offer.ItemName, offer.Quality, req.bn2, offer.UnitPrice, DateTime.UtcNow));
         });
+        world.Traders.Commit(offer, req.bn2);
         Wallet.TrySpend(player, price, $"{req.bn2} x {offer.ItemName} from the market");
         TutorialJourney.MarketBought(player, offer.ItemName, req.bn2);
         if (!npc && req.bn2 == offer.Amount) Mailer.MarketNotice(world, offer with { Amount = 0 }, finished: true); // stageJ mail SPEC §3
@@ -343,7 +367,7 @@ public sealed partial class WorldSession
         if (Player is not { } player) return null;
         const OperationCodes op = OperationCodes.AuctionSellSpecificItemRequest;
         if (MarketAt(player, req.bqs) is not { } location) return RefuseMarket(player, op, $"object {req.bqs} is no marketplace here");
-        if ((world.Market!.Order(req.bqe) ?? JournalMerchant.Order(world, req.bqe, location) ?? BlackMarket.Order(world, player.Character, req.bqe, location))
+        if ((world.Market!.Order(req.bqe) ?? JournalMerchant.Order(world, req.bqe, location) ?? TradingBid(player, location, req.bqe))
                 is not { Type: MarketOrder.Request } request
             || request.Location != location || request.Expires <= DateTime.UtcNow)
             return RefuseMarket(player, op, $"no open buy order {req.bqe} here");
@@ -376,11 +400,12 @@ public sealed partial class WorldSession
     {
         var bag = player.Inventory.Bag;
         var price = checked(request.UnitPrice * amount);
-        var npcBuyer = BlackMarket.Owns(request);
+        var npcBuyer = BlackMarket.Owns(request) || MarketTraders.Owns(request);
         var record = item.ToRecord(id => world.Spells?.Name(id)) with { Count = amount };
-        // The merchant's and the Black Market's buy orders keep nothing: the items are gone (and the order stays as it was).
+        // Simulated buyers consume stock without creating claims for a fake character.
         world.Market!.Batch(b =>
         {
+            if (MarketTraders.Owns(request)) b.UseQuote(request, amount);
             if (!JournalMerchant.Owns(request) && !npcBuyer)
             {
                 b.SetAmount(request.Id, request.Amount - amount);
@@ -389,6 +414,9 @@ public sealed partial class WorldSession
             }
             b.AddSale(new MarketSale(location, request.ItemName, item.Quality, amount, request.UnitPrice, DateTime.UtcNow)); // the price history (econ SPEC §1)
         });
+        world.Traders.Commit(request, amount);
+        // Reserve today's limit before validating the next line of a quick sale.
+        if (BlackMarket.Owns(request)) BlackMarket.Record(player.Character, price, DateTime.UtcNow);
         if (amount == item.Count)
         {
             bag.Take(slot);
@@ -408,7 +436,6 @@ public sealed partial class WorldSession
     /// <summary>The seller's pay of <see cref="SellIntoRequest"/>: the Black Market's daily record, then UpdateMoney with the price less the tax; saved.</summary>
     private void PaySale(Player player, MarketOrder request, long price, long tax, int amount)
     {
-        if (BlackMarket.Owns(request)) BlackMarket.Record(player.Character, price, DateTime.UtcNow);
         Wallet.Credit(player, price - tax, string.Create(CultureInfo.InvariantCulture, $"{amount} x {request.ItemName} sold into a buy order, {tax / 10000.0:0.####} tax"));
         world.Saves.SaveNow(player.Character);
     }
@@ -433,7 +460,7 @@ public sealed partial class WorldSession
             return new QuickSellAuctionQueryActionResponse().FillEmpty();
         }
         var requests = Expire(world.Market!.Orders(location, MarketOrder.Request)).Concat(JournalMerchant.Orders(world, location, MarketOrder.Request))
-            .Concat(BlackMarket.Orders(world, player.Character, location, MarketOrder.Request)).ToList();
+            .Concat(TradingOrders(player, location, MarketOrder.Request)).ToList();
         var (ids, dtos, amounts) = (new List<long>(), new List<string>(), new List<int>());
         foreach (var id in (req.bqt ?? []).Distinct())
         {
@@ -568,7 +595,7 @@ public sealed partial class WorldSession
 
     /// <summary>An open order as the client's AuctionDTO JSON.</summary>
     internal string Dto(MarketOrder o, bool finished) =>
-        Dto(o.Id, o.UnitPrice, o.Amount, o.Type, finished, o.ItemName, o.Quality, o.Expires, o.Reference);
+        Dto(o.Id, o.UnitPrice, o.Amount, o.Type, finished, o.ItemName, o.Quality, o.Expires, o.Reference, trader: MarketTraders.Owns(o));
 
     /// <summary>A private pending claim. The collector must be identified as its buyer: the client's
     /// MarketPlaceCompleteView.CompleteEntry compares BuyerCharacterId with the local character before
@@ -582,7 +609,7 @@ public sealed partial class WorldSession
     /// ItemGroupTypeId (without @n), EnchantmentLevel, QualityLevel, Expires (yyyy-MM-ddTHH:mm:ss.ffffff), ReferenceId,
     /// LocationId null.
     /// </summary>
-    private string Dto(long id, long unit, int amount, string type, bool finished, string itemName, int quality, DateTime expires, Guid reference, Guid? buyer = null)
+    private string Dto(long id, long unit, int amount, string type, bool finished, string itemName, int quality, DateTime expires, Guid reference, Guid? buyer = null, bool trader = false)
     {
         var item = world.Items.Find(itemName);
         var buffer = new MemoryStream();
@@ -600,10 +627,12 @@ public sealed partial class WorldSession
             w.WriteBoolean("HasBuyerFetched", false);
             w.WriteBoolean("HasSellerFetched", finished);
             w.WriteNull("SellerCharacterId");
-            w.WriteNull("SellerName");
+            if (trader && type == MarketOrder.Offer) w.WriteString("SellerName", MarketTraders.TraderName(id));
+            else w.WriteNull("SellerName");
             if (buyer is { } collector) w.WriteString("BuyerCharacterId", collector.ToString());
             else w.WriteNull("BuyerCharacterId");
-            w.WriteNull("BuyerName");
+            if (trader && type == MarketOrder.Request) w.WriteString("BuyerName", MarketTraders.TraderName(id));
+            else w.WriteNull("BuyerName");
             w.WriteString("ItemTypeId", item?.Name ?? itemName);
             w.WriteString("ItemGroupTypeId", item?.BaseName ?? itemName);
             w.WriteNumber("EnchantmentLevel", item?.Enchantment ?? 0);

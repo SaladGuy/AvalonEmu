@@ -41,6 +41,9 @@ public interface IMarketBatch
     /// <summary>Sets the open amount of an order; 0 deletes it.</summary>
     void SetAmount(long order, int amount);
 
+    // Deduct finite NPC stock in the same commit as the purchase, payout or finished claim.
+    void UseQuote(MarketOrder quote, int units) => throw new NotSupportedException();
+
     /// <summary>Stores a finished entry (its Id is ignored) and returns its id.</summary>
     long AddFinished(MarketFinished entry);
 
@@ -64,6 +67,9 @@ public interface IMarketBatch
 public interface IMarketStore
 {
     MarketOrder? Order(long id);
+
+    // Optional extension used only by the simulation. No migration of existing v57 rows.
+    IReadOnlyDictionary<long, int> QuoteUsage(string location, DateTime now) => throw new NotSupportedException();
 
     /// <summary>The open orders of <paramref name="type"/> at <paramref name="location"/>, oldest first.</summary>
     IReadOnlyList<MarketOrder> Orders(string location, string type);

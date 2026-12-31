@@ -472,6 +472,12 @@ public sealed record ServerConfig
     /// </summary>
     public double BmBuyFactor { get; init; }
 
+    public bool SimulatedMarkets { get; init; }
+    public bool MatchPlayerOrders { get; init; } = true;
+    public bool DynamicBlackMarket { get; init; } = true;
+    public int MarketPulseSeconds { get; init; } = 60;
+    public int MarketTradesPerPulse { get; init; } = 3;
+
     /// <summary>Bm:DailyLimit (1000000): the silver (before tax) a character may sell to the Black Market per day (from 10:00 UTC); 0 = no limit.</summary>
     public long BmDailyLimit { get; init; } = 1_000_000;
 
@@ -797,7 +803,7 @@ public sealed record ServerConfig
     /// <summary>The values <see cref="ServerPreset.Pve"/> gives the keys a config leaves out (see <see cref="Preset"/>).</summary>
     public static ServerConfig PveDefaults { get; } = new()
     {
-        Preset = ServerPreset.Pve, PvpMode = PvpMode.Consensual, PvpLethalDeath = false, PvePartyRevive = true, PvpFullLoot = false, PvpKnockdownWear = 0,
+        Preset = ServerPreset.Pve, SimulatedMarkets = true, PvpMode = PvpMode.Consensual, PvpLethalDeath = false, PvePartyRevive = true, PvpFullLoot = false, PvpKnockdownWear = 0,
         ZoneItemPowerCap = false, FightWear = 0, PvpRedLockMinutes = 0, LootBlackMarketChance = 0.15, LootBlackMarketSoftCap = 4, LootTierCap = true, ChestsPoiLimit = 0, BmBuyFactor = 5,
         NewCharacters = NewCharacterProgression.UnlockAll, LogoutTime = TimeSpan.FromSeconds(10),
         // The server's own content as content/*.json has it (official audit 2026-10-26).
@@ -1415,6 +1421,11 @@ public sealed record ServerConfig
                 Crates = Flag("Smugglers:Crates", d.Smugglers.Crates),
                 NetworkMarket = Flag("Smugglers:NetworkMarket", d.Smugglers.NetworkMarket),
             },
+            SimulatedMarkets = Flag("MarketSimulation:Enabled", d.SimulatedMarkets),
+            MatchPlayerOrders = Flag("MarketSimulation:MatchPlayerOrders", true),
+            DynamicBlackMarket = Flag("MarketSimulation:DynamicBlackMarket", true),
+            MarketPulseSeconds = Int("MarketSimulation:IntervalSeconds", 60, 10, 3600),
+            MarketTradesPerPulse = Int("MarketSimulation:TradesPerInterval", 3, 0, 20),
             BmBuyFactor = Number("Bm:BuyFactor", d.BmBuyFactor, 0, 1000),
             BmDailyLimit = (long)Number("Bm:DailyLimit", d.BmDailyLimit, 0, 1e12),
             CraftingReturns = Take("Crafting:Returns") is not { } returns ? true
