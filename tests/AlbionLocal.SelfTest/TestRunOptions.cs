@@ -4,7 +4,7 @@ namespace AlbionLocal.SelfTest;
 public sealed record TestRunOptions(string? ClientGameData = null, string? Only = null,
     string? Report = null, string? Lab = null, bool Trace = false, bool Verbose = false, bool Help = false, int? Bench = null,
     int BenchHumans = 4, int BenchClusters = 1, bool BenchFight = false, bool BenchDb = false, string? Sweep = null, string? SweepOnly = null, bool SweepMobs = false,
-    (int Index, int Of)? Part = null)
+    (int Index, int Of)? Part = null, bool SkipMissingGameData = false)
 {
     public static TestRunOptions Parse(IEnumerable<string> args)
     {
@@ -34,6 +34,7 @@ public sealed record TestRunOptions(string? ClientGameData = null, string? Only 
                 ("--sweep", 2) when parts[1].Length > 0 => result with { Sweep = parts[1] },
                 ("--sweep-mobs", 1) => result with { SweepMobs = true },
                 ("--sweep-only", 2) when parts[1].Length > 0 => result with { SweepOnly = parts[1] },
+                ("--skip-missing-gamedata", 1) => result with { SkipMissingGameData = true },
                 ("-v", 1) => result with { Verbose = true },
                 ("--help", 1) => result with { Help = true },
                 _ => throw new ArgumentException($"unknown or invalid option: {parts[0]}"),

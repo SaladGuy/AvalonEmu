@@ -15,10 +15,11 @@ try { options = TestRunOptions.Parse(args); }
 catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
 if (options.Help)
 {
-    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--only=<text>] [--part=<i>/<n>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db] [--sweep=<file.jsonl> [--sweep-only=<text>]]");
+    Console.WriteLine("SelfTest [--client-gamedata=<folder>] [--skip-missing-gamedata] [--only=<text>] [--part=<i>/<n>] [--report=<file.json>] [--lab=all|serialization|transport|session|messages] [--protocol-trace] [-v] [--bench=<bots> [--bench-humans=<n>] [--bench-clusters=<n>] [--bench-fight]] [--bench-db] [--sweep=<file.jsonl> [--sweep-only=<text>]]");
     return 0;
 }
 AlbionTests.ClientGameDataOverride = options.ClientGameData;
+AlbionTests.SkipMissingGameData = options.SkipMissingGameData;
 ProtocolTrace.Enabled = options.Trace;
 AlbionLocal.Server.World.DefaultWearRoll = () => 1; // no chance wear in the middle of a checked event order; ClientGapsTest rolls its own
 
