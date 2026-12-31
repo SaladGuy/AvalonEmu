@@ -27,6 +27,15 @@ public sealed record WebResponse(int Status, string Body, string ContentType = "
 {
     public List<(string Name, string Value)> Headers { get; } = [];
 
+    /// <summary>When set, written instead of <see cref="Body"/> (static dashboard assets).</summary>
+    public byte[]? Bytes { get; init; }
+
+    /// <summary>Overrides the default panel CSP when set (the dashboard needs its own scripts).</summary>
+    public string? ContentSecurityPolicy { get; init; }
+
+    /// <summary>Overrides Cache-Control: no-store when set.</summary>
+    public string? CacheControl { get; init; }
+
     public static WebResponse Redirect(string to)
     {
         var r = new WebResponse(303, "");
@@ -165,12 +174,14 @@ public sealed class MiniHttp : IDisposable
 
     private static async Task Write(NetworkStream stream, WebResponse r, CancellationToken ct)
     {
-        var body = Encoding.UTF8.GetBytes(r.Body);
+        var body = r.Bytes ?? Encoding.UTF8.GetBytes(r.Body);
+        var cache = r.CacheControl ?? "no-store";
+        var csp = r.ContentSecurityPolicy ?? "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'";
         var head = new StringBuilder()
             .Append($"HTTP/1.1 {r.Status} {Reason(r.Status)}\r\n")
             .Append($"Content-Type: {r.ContentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n")
-            .Append("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nX-Frame-Options: DENY\r\n")
-            .Append("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\n");
+            .Append($"Cache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nX-Frame-Options: DENY\r\n")
+            .Append($"Content-Security-Policy: {csp}\r\n");
         foreach (var (name, value) in r.Headers) head.Append($"{name}: {value}\r\n");
         head.Append("\r\n");
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), ct);
@@ -179,7 +190,7 @@ public sealed class MiniHttp : IDisposable
 
     private static string Reason(int status) => status switch
     {
-        200 => "OK", 303 => "See Other", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
+        200 => "OK", 204 => "No Content", 303 => "See Other", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
         405 => "Method Not Allowed", 409 => "Conflict", 423 => "Locked", 429 => "Too Many Requests", 503 => "Service Unavailable", _ => "Error",
     };
 

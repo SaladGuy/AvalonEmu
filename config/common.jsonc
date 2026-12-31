@@ -14,8 +14,10 @@
     "Content": "content"
   },
   // "Web": { "Enabled": false, "BindAddress": "127.0.0.1", "Port": 8080, "Registration": true, "SessionMinutes": 30,
-  //          "ApiEnabled": false, "ApiBindAddress": "127.0.0.1", "ApiPort": 5059, "ApiToken": "replace with at least 32 characters" },
+  //          "ApiEnabled": false, "ApiBindAddress": "127.0.0.1", "ApiPort": 5059, "ApiToken": "replace with at least 32 characters",
+  //          "DashboardCors": false, "DashboardOrigins": "*.vercel.app,http://localhost:*,http://127.0.0.1:*" },
   // The internal API is for the PHP website. Keep ApiBindAddress loopback; its token is a secret.
+  // DashboardCors stays off unless a page on another origin (Vite or Vercel) must read /api/dashboard.
   // "Backup": { "EveryHours": 0, "Keep": 10 },
   "Log": { "Level": "Info", "File": "data/server.log" } // Empty File means console only.
 }
