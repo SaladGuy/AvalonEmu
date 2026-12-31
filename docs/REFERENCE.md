@@ -2147,11 +2147,13 @@ Running a server of this version converts `albionlocal.db` to schema v5; an olde
 A small built-in web panel (`../analysis/work/stageN/webpanel/SPEC.md`): plain HTML pages with no scripts, dark and
 light, usable on a phone. On by default under `Preset: pve`, off under `Preset: official`; it listens on
 **http://127.0.0.1:8080/** (this PC only) and the log says so at the start (`[web] web panel on http://127.0.0.1:8080/`).
+The same panel serves the live dashboard at **http://127.0.0.1:8080/dashboard** and logs `Dashboard: http://127.0.0.1:8080/dashboard`.
 
 An optional, token-protected JSON bridge for a website process on the same machine is documented in
 [INTERNAL_API.md](INTERNAL_API.md). It is disabled by default and accepts loopback connections only.
 
-- **Public pages:** `/` the status (players online, uptime, server and client build, rules, whether registration is open);
+- **Dashboard:** `/dashboard` is a static page of this panel. It reads `/api/dashboard/overview` and the other `/api/dashboard/*` routes (GET only). Silver, gold and fame are shown in display units (the stored value divided by 10 000). Bag value reuses the traders' estimated prices. `/dashboard` needs no CORS. A page on another origin may read the JSON only when `Web:DashboardCors` is true and its origin matches `Web:DashboardOrigins` (default `*.vercel.app`, `http://localhost:*`, `http://127.0.0.1:*`); the preflight then answers Chrome Private Network Access. Shop checkout, admin forms and every other change stay same-origin, and the shop stays loopback-only.
+- **Public pages:** `/` the status (players online, uptime, server and client build, rules, whether registration is open, a Dashboard link);
   `/register` makes an account with a login name and a password, by the same rules and at the same level
   (`Accounts:DefaultLevel`) as `.account create` (name: 3 to 254 printable characters without spaces, an email works;
   password: 8 to 72 printable ASCII characters, no space at either end, not the name). At most 5 registrations per 10
@@ -2181,7 +2183,9 @@ An optional, token-protected JSON bridge for a website process on the same machi
   "BindAddress": "127.0.0.1", // "0.0.0.0" = every interface (other PCs; plain HTTP)
   "Port": 8080,
   "Registration": true,      // the public registration page (Accounts:Registration false closes it too)
-  "SessionMinutes": 30       // an admin session ends after this long without a request
+  "SessionMinutes": 30,      // an admin session ends after this long without a request
+  "DashboardCors": false,    // true lets a Vite or Vercel page read /api/dashboard
+  "DashboardOrigins": "*.vercel.app,http://localhost:*,http://127.0.0.1:*"
 },
 "Backup": { "EveryHours": 0, "Keep": 10 } // automatic backups into data/backups (0 = only the panel's button)
 ```

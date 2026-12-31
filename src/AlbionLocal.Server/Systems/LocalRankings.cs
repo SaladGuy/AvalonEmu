@@ -69,20 +69,48 @@ public sealed class LocalRankings(World world)
         _=>p.Character.Id
     };
 
+    /// <summary>All-time character fame, highest first, without a viewer's friend or guild filter.</summary>
+    public List<Row> Board(int take = 25)
+    {
+        if (!world.Config.LocalEconomy) return [];
+        RefreshSaved();
+        var players = Snapshot();
+        int week = Week;
+        var results = new List<Row>();
+        foreach (var c in players.Values)
+        {
+            var g = world.Guilds.Of(c.Id);
+            var a = world.Alliances.Of(c.Id);
+            results.Add(new(c.Id, c.Name, Math.Max(0, Value(c, Total, 0, week)), g?.Id ?? Guid.Empty, g?.Name ?? "",
+                a?.Id ?? Guid.Empty, a?.Name ?? "", a?.Tag ?? "", c.Template,
+                (byte)Math.Clamp(c.AvatarRing, 0, 255), c.Faction, c.Appearance));
+        }
+        return [.. results.OrderByDescending(r => r.Score).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Id).Take(Math.Clamp(take, 1, 100))];
+    }
+
+    private void RefreshSaved()
+    {
+        if (world.Clock.Now < _refresh) return;
+        _saved = [.. world.Characters.List().Where(c => !c.Transient)];
+        _refresh = world.Clock.Now + TimeSpan.FromSeconds(15);
+    }
+
+    private Dictionary<Guid, Character> Snapshot()
+    {
+        var players = _saved.ToDictionary(c => c.Id);
+        foreach (var map in world.Maps.Maps)
+            foreach (var p in map.Players.Values)
+                if (!p.IsBot && !p.Character.Transient) players[p.Character.Id] = p.Character;
+        return players;
+    }
+
     public List<Row> Rows(Player viewer, int kind=0,int frame=0,int entity=0,int filter=0,string? query=null)
     {
         if (!world.Config.LocalEconomy || entity is <0 or >2 || kind is <0 or >4 || frame is <0 or >2) return [];
         // Never load all character inventories once per GUI page. The cached snapshot
         // is overlaid with live characters to reflect newly earned fame immediately.
-        if (world.Clock.Now>=_refresh)
-        {
-            _saved=[.. world.Characters.List().Where(c=>!c.Transient)];
-            _refresh=world.Clock.Now+TimeSpan.FromSeconds(15);
-        }
-        var players=_saved.ToDictionary(c=>c.Id);
-        foreach (var map in world.Maps.Maps)
-            foreach (var p in map.Players.Values)
-                if (!p.IsBot && !p.Character.Transient) players[p.Character.Id]=p.Character;
+        RefreshSaved();
+        var players = Snapshot();
         var mine=viewer.Character.Id;
         var friends=world.Social.FriendsOf(mine);
         var myGuild=world.Guilds.Of(mine);

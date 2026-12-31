@@ -6,7 +6,7 @@
     Building into bin\run means a running server never locks the normal build output, so `dotnet build` and the
     self-test keep working while it runs. The server keeps its database, log and backups in .\data of the repository.
     Type console / GM commands in this window, e.g. `.account create <name> <password>` and `.account level <name> Admin`
-    (the web panel at http://127.0.0.1:8080/ needs an Admin account).
+    (the web panel at http://127.0.0.1:8080/ needs an Admin account; the dashboard is at http://127.0.0.1:8080/dashboard).
 
 .PARAMETER GameDir
     The Albion client folder (the one with Albion-Online.exe). The server reads

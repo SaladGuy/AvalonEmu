@@ -468,7 +468,7 @@ A sixth file, `modules.jsonc`, is optional: it holds `Modules:*`, the server-wid
 | The listening address | `common.jsonc` | `Network:BindAddress`, `Network:PublicAddress` |
 | The ports | `login.jsonc`, `world.jsonc`, `chat.jsonc` | `Network:LoginPort`, `Network:GamePort`, `Network:ChatPort` |
 | Log detail and log file | `common.jsonc` | `Log:Level` (`Trace`, `Debug`, `Info`, `Warn`, `Error`), `Log:File` (empty = console only) |
-| The web panel | `common.jsonc` | `Web:Enabled`, `Web:BindAddress`, `Web:Port`, `Web:Registration`, `Web:SessionMinutes` |
+| The web panel | `common.jsonc` | `Web:Enabled`, `Web:BindAddress`, `Web:Port`, `Web:Registration`, `Web:SessionMinutes`, `Web:DashboardCors`, `Web:DashboardOrigins` |
 | Automatic backups | `common.jsonc` | `Backup:EveryHours`, `Backup:Keep` |
 | Registration and account levels | `login.jsonc` | `Accounts:Registration`, `Accounts:AutoRegister`, `Accounts:DefaultLevel` |
 | Maintenance mode | `login.jsonc` | `Accounts:Maintenance` |
@@ -635,7 +635,7 @@ The panel is off under `Preset: official`. Turn it on in `common.jsonc`:
 "Web": { "Enabled": true, "BindAddress": "127.0.0.1", "Port": 8080 },
 ```
 
-Restart, then open <http://127.0.0.1:8080/> for the status page. For the admin pages (players, accounts, bans, log,
+Restart, then open <http://127.0.0.1:8080/> for the status page, or <http://127.0.0.1:8080/dashboard> for the live dashboard. A `dotnet publish` of the server copies the dashboard into `wwwroot/dashboard` next to the executable. For the admin pages (players, accounts, bans, log,
 backups), create an `Admin` account as in [section 9](#9-create-accounts) and log in at
 <http://127.0.0.1:8080/login>. The panel is plain HTTP, so keep `Web:BindAddress` at `127.0.0.1` unless you accept that
 on your LAN. See [Web panel](REFERENCE.md#web-panel).

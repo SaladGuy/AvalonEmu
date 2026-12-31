@@ -8,9 +8,13 @@ namespace AlbionLocal.Server.Web;
 /// (127.0.0.1; 0.0.0.0 = every interface), Web:Port (8080; 0 = a free one), Web:Registration (true: the public registration
 /// form, which Accounts:Registration false closes as well), Web:SessionMinutes (30: an admin session ends after this long
 /// without a request). Web:ApiEnabled exposes the website bridge, and Web:ApiBindAddress must stay loopback while it is enabled.
+/// Web:DashboardCors (false) lets a separately hosted dashboard read /api/dashboard; Web:DashboardOrigins lists the
+/// allowed browser origins (default *.vercel.app, http://localhost:* and http://127.0.0.1:*).
 /// </summary>
 public sealed record WebOptions
 {
+    public const string DefaultDashboardOrigins = "*.vercel.app,http://localhost:*,http://127.0.0.1:*";
+
     public bool Enabled { get; init; }
     public IPAddress BindAddress { get; init; } = IPAddress.Loopback;
     public int Port { get; init; } = 8080;
@@ -20,6 +24,8 @@ public sealed record WebOptions
     public IPAddress ApiBindAddress { get; init; } = IPAddress.Loopback;
     public int ApiPort { get; init; } = 5059;
     public string ApiToken { get; init; } = "";
+    public bool DashboardCors { get; init; }
+    public string DashboardOrigins { get; init; } = DefaultDashboardOrigins;
 
     /// <summary>The Web and Backup sections out of <paramref name="values"/> over the preset's <paramref name="d"/>; a bad value throws.</summary>
     internal static (WebOptions Web, BackupOptions Backup) Load(Dictionary<string, string> values, WebOptions d, BackupOptions b)
@@ -37,6 +43,8 @@ public sealed record WebOptions
             : IPAddress.TryParse(apiAddress, out var apiIp) && apiIp.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && apiAddress.Count(ch => ch == '.') == 3 ? apiIp
             : throw new InvalidDataException($"Web:ApiBindAddress: '{apiAddress}' is not an IPv4 address");
         var apiToken = Take("Web:ApiToken") is not { } token ? d.ApiToken : token.Trim();
+        var origins = Take("Web:DashboardOrigins") is not { } rawOrigins ? d.DashboardOrigins : rawOrigins.Trim();
+        if (origins.Length == 0) origins = d.DashboardOrigins;
         var web = new WebOptions
         {
             Enabled = Flag("Web:Enabled", d.Enabled),
@@ -48,6 +56,8 @@ public sealed record WebOptions
             ApiBindAddress = apiBind,
             ApiPort = Int("Web:ApiPort", d.ApiPort, 0, 65535),
             ApiToken = apiToken,
+            DashboardCors = Flag("Web:DashboardCors", d.DashboardCors),
+            DashboardOrigins = origins,
         };
         if (web.ApiEnabled && web.ApiToken.Length < 32)
             throw new InvalidDataException("Web:ApiToken must be at least 32 characters when Web:ApiEnabled is true");
