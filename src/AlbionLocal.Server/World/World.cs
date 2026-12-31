@@ -39,6 +39,7 @@ public sealed class World : IDisposable
         Market = characters as IMarketStore;
         Mail = characters as IMailStore;
         ItemValues = new ItemValues(items);
+        Traders = new Systems.MarketTraders(this);
         _rates = config.Rates;
         MobAi = config.MobAi;
         Parties = new Systems.Parties(this);
@@ -113,6 +114,8 @@ public sealed class World : IDisposable
 
     /// <summary>Item values (the repair cost and crafting numbers of stage 6), worked out from items.xml and cached.</summary>
     public ItemValues ItemValues { get; }
+    /// <summary>Simulated city and Black Market traders (<see cref="Systems.MarketTraders"/>).</summary>
+    public Systems.MarketTraders Traders { get; }
 
     /// <summary>The marketplace's orders (stage 6d): the repository's own when it has one (SQLite); null = no market (every list is empty).</summary>
     public IMarketStore? Market { get; init; }
@@ -690,6 +693,7 @@ public sealed class World : IDisposable
         Mists.Update(); // stageL: the zone builds, return portals, treasures, warnings, shutdowns and empty zones
         Bounties.Update(); // PVE-DESIGN step 11: a new day's bounties announced
         Hunts.Update(); // stageN hunts: find casts, track readings, hunt timeouts, escapes and fled targets
+        Traders.Update(now);
         Systems.MarketExpiry.Update(this, now); // stageJ mail: once a minute the expired market orders and mails
         Systems.LearningPoints.Update(this, now); // stageJ focus-lp: once a minute the learning points of the online players
         Profile.Mark("instances");

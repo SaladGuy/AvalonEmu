@@ -41,6 +41,9 @@ public interface IMarketBatch
     /// <summary>Sets the open amount of an order; 0 deletes it.</summary>
     void SetAmount(long order, int amount);
 
+    /// <summary>Deducts finite NPC stock in the same commit as the purchase, payout or finished claim.</summary>
+    void UseQuote(MarketOrder quote, int units) => throw new NotSupportedException();
+
     /// <summary>Stores a finished entry (its Id is ignored) and returns its id.</summary>
     long AddFinished(MarketFinished entry);
 
@@ -64,6 +67,9 @@ public interface IMarketBatch
 public interface IMarketStore
 {
     MarketOrder? Order(long id);
+
+    /// <summary>Filled amounts of simulated trader quotes at <paramref name="location"/>, so a restart keeps depleted stock. Optional: only the SQLite store implements it; existing market rows are unchanged.</summary>
+    IReadOnlyDictionary<long, int> QuoteUsage(string location, DateTime now) => throw new NotSupportedException();
 
     /// <summary>The open orders of <paramref name="type"/> at <paramref name="location"/>, oldest first.</summary>
     IReadOnlyList<MarketOrder> Orders(string location, string type);

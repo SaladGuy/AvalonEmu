@@ -16,6 +16,34 @@ public sealed partial class SqliteCharacterRepository : IMarketStore
     private const string OrderColumns = "id, owner, type, location, uniquename, quality, amount, unit_price, created, expires, reference, item, initial_amount";
     private const string FinishedColumns = "id, owner, order_id, type, location, uniquename, quality, amount, unit_price, silver, created, expires, reference, item";
 
+    private bool _hasMarketExtension;
+    public IReadOnlyDictionary<long, int> QuoteUsage(string location, DateTime now)
+    {
+        lock (_sync)
+        {
+            if (!_hasMarketExtension)
+            {
+                using var prepare = Command("""
+                    CREATE TABLE IF NOT EXISTS avalon_trader_fills (
+                        id INTEGER PRIMARY KEY, location TEXT NOT NULL, expires INTEGER NOT NULL,
+                        filled INTEGER NOT NULL CHECK (filled > 0)
+                    );
+                    CREATE INDEX IF NOT EXISTS avalon_trader_expiry ON avalon_trader_fills(expires);
+                    CREATE INDEX IF NOT EXISTS avalon_sales_time ON market_sales(at);
+                    """, null);
+                prepare.ExecuteNonQuery();
+                _hasMarketExtension = true;
+            }
+            using (var prune = Command("DELETE FROM avalon_trader_fills WHERE expires <= $t", null, ("$t", now.Ticks)))
+                prune.ExecuteNonQuery();
+            using var select = Command("SELECT id, filled FROM avalon_trader_fills WHERE location = $loc", null, ("$loc", location));
+            using var r = select.ExecuteReader();
+            var usage = new Dictionary<long, int>();
+            while (r.Read()) usage.Add(r.GetInt64(0), r.GetInt32(1));
+            return usage;
+        }
+    }
+
     public MarketOrder? Order(long id)
     {
         lock (_sync) return ReadOrders($"SELECT {OrderColumns} FROM market_orders WHERE id = $id", null, ("$id", id)).FirstOrDefault();
@@ -102,6 +130,20 @@ public sealed partial class SqliteCharacterRepository : IMarketStore
                 ("$item", o.Item is null ? null : JsonSerializer.Serialize(o.Item)), ("$initial", o.Placed));
             insert.ExecuteNonQuery();
             return id;
+        }
+
+        public void UseQuote(MarketOrder quote, int units)
+        {
+            if (!Systems.MarketTraders.Owns(quote) || units < 1 || units > quote.Amount || quote.Initial < quote.Amount)
+                throw new InvalidOperationException("Bad trader fill.");
+            using var save = repo.Command("""
+                INSERT INTO avalon_trader_fills(id,location,expires,filled)
+                VALUES($id,$location,$expiry,$n)
+                ON CONFLICT(id) DO UPDATE SET filled = filled + $n
+                WHERE location = $location AND expires = $expiry AND filled + $n <= $limit
+                """, tx, ("$id", quote.Id), ("$location",quote.Location), ("$expiry",quote.Expires.Ticks),
+                ("$n",units), ("$limit",quote.Initial));
+            if (save.ExecuteNonQuery() != 1) throw new InvalidOperationException("Trader stock has changed.");
         }
 
         public void SetAmount(long order, int amount)
