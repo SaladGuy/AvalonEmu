@@ -23,7 +23,7 @@ public sealed class VanityCatalog
     /// One unlock: its id, type, uniquename (the item reference of a skin), state (Locked, Hidden, Unlocked, Buyable: bgk.a's default is
     /// Buyable with a goldprice, else Unlocked), availablevia, and for a skin its own number and slot / category (-1 otherwise).
     /// </summary>
-    public sealed record Unlock(short Id, UnlockType Type, string Name, string State, string AvailableVia, int Number, int Slot)
+    public sealed record Unlock(short Id, UnlockType Type, string Name, string State, string AvailableVia, int Number, int Slot, int GoldPrice = 0)
     {
         /// <summary>Owned without being unlocked (state Unlocked).</summary>
         public bool Free => State == "Unlocked";
@@ -115,7 +115,7 @@ public sealed class VanityCatalog
         {
             var gold = int.TryParse((string?)e.Attribute("goldprice"), out var g) ? g : 0;
             var state = (string?)e.Attribute("state") ?? (gold > 0 ? "Buyable" : "Unlocked");
-            all.Add(new Unlock((short)all.Count, type, name, state, (string?)e.Attribute("availablevia") ?? (gold > 0 ? "Gold" : "None"), number, slot));
+            all.Add(new Unlock((short)all.Count, type, name, state, (string?)e.Attribute("availablevia") ?? (gold > 0 ? "Gold" : "None"), number, slot, gold));
         }
         // characters.xml: the meshes of every customization's items, then the colours of every colour set (b3f, then b3e).
         var meshes = new Dictionary<(string, string, int), Unlock>();

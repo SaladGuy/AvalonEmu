@@ -139,6 +139,7 @@ public sealed partial class LoginSession
             (r.blp, r.blq) = (island, owned.OwnerName);
         // StageP hideouts: in a hideout, key 2 = the world.xml cluster of its level (cloned under "@HIDEOUT@<guid>", as an island).
         if (World?.Hideouts.WorldOf(c.Cluster) is { } hideout) r.blp = hideout;
+        if (World?.Config.LocalEconomy == true) AnnounceShop();
         return r;
     }
 
