@@ -263,6 +263,7 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
             scripted = true;
         }
         if (scripted) player.SaveItems();
+        if (world.Config.LocalEconomy) OpenEconomy(player);
         world.Parties.Joined(player, _arrived); // a member's PartyJoined after a fresh login (stageD party SPEC §7 flow 9)
         world.Guilds.Joined(player, _arrived); // a member's 104 kind 0, after a login also 103 kind 0 and 349 (stageH guilds SPEC §3.5)
         world.GuildGoals.Joined(player, _arrived); // stage I: 351 in a client season; after a login the guild's level, points and week

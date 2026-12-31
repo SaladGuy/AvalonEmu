@@ -15,7 +15,7 @@ using static AlbionLocal.SelfTest.AlbionTests;
 namespace AlbionLocal.SelfTest;
 
 // A local SQLite save, synthetic item templates and an in-process session. No client files needed.
-public static class MarketTradersTest
+public static partial class MarketTradersTest
 {
     public static IEnumerable<(string, Action)> All =>
     [
@@ -50,6 +50,7 @@ public static class MarketTradersTest
         public readonly WorldSession Session;
         public readonly Player P;
         public DateTime Now = DateTime.UtcNow.AddMinutes(30 - DateTime.UtcNow.Minute % 30);
+        public DateTime EconomyTime = new(2026,12,31,15,0,0,DateTimeKind.Utc);
         public MarketTraders M => W.Traders;
         public TestCity(ServerConfig? config=null)
         {
@@ -60,7 +61,7 @@ public static class MarketTradersTest
             c.Equipment = new InventoryItem?[10];
             c.Inventory = [new(Ore,250),new(Sword,1),new(Sword,1)];
             Check(Repo.Create(c),"starter saved");
-            W = new World(config ?? Defaults,Repo,Items()) { Sync=new object(), Clock=new ManualClock() };
+            W = new World(config ?? Defaults,Repo,Items()) { Sync=new object(), Clock=new ManualClock(), GameTicks=()=>EconomyTime.Ticks };
             M.UtcNow = () => Now;
             Session = new(Peer,W);
             Peer.Disconnected = Session.OnDisconnected;

@@ -10,6 +10,7 @@ public sealed record ConfigurationLoadResult(ServerConfig Config, string Directo
         writer.WriteLine($"Configuration directory: {Directory}");
         writer.WriteLine($"Files: {string.Join(", ", ConfigurationOptions.FileNames)}");
         writer.WriteLine($"Preset: {Config.Preset}; tutorial: {Config.TutorialOpening}; persistence: {Config.PersistenceProvider}");
+        writer.WriteLine($"Inventory values, exchange and rankings: {Config.LocalEconomy} | local store: {Config.LocalEconomy && Config.LocalShop}");
         writer.WriteLine($"Simulated markets: {Config.SimulatedMarkets} | player matching: {Config.SimulatedMarkets && Config.MatchPlayerOrders} | dynamic Black Market: {Config.SimulatedMarkets && Config.DynamicBlackMarket && Config.BmBuyFactor > 0} | interval: {Config.MarketPulseSeconds}s");
         writer.WriteLine($"Login: {Config.LoginEndPoint}; world: {Config.GameEndPoint}; chat: {Config.ChatEndPoint} (enabled: {Config.ChatEnabled}); public: {Config.PublicAddress}");
         writer.WriteLine($"GameData: {Config.ClientGameDataPath}\nContent: {Config.ContentPath}\nSaves: {Config.SavesPath}\nLog: {Config.LogFile ?? "console only"}");

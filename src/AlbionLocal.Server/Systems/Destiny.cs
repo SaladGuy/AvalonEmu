@@ -44,6 +44,8 @@ public static class Destiny
             }
             p.World.Guilds.OnFame(p, gain);
         }
+        if (p.World.Config.LocalEconomy && gain > 0 && !p.IsBot)
+            p.World.Standings.Record(p.Character, gain, ctx.Source, pvp);
         if (guild) p.World.GuildGoals.OnFame(p, gain, ctx, pvp);
         var c = p.Character;
         var before = c.Fame;

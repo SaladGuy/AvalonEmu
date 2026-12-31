@@ -385,6 +385,7 @@ public sealed class Player(WorldSession session, World world, long id, Character
     public void SaveItems()
     {
         Inventory.SaveTo(Character, id => World.Spells?.Name(id));
+        if (!IsBot && World.Config.LocalEconomy) Session.RefreshPrices = true;
         List<Game.GuildVaultTab>? guild = null;
         foreach (var vault in OpenVaults.Values)
             if (vault.GuildTab is not { } tab) Character.Vaults[vault.Key] = Inventory.Records(vault.Container, id => World.Spells?.Name(id));

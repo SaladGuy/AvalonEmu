@@ -17,7 +17,7 @@ namespace AlbionLocal.Server.Web;
 /// thread (<see cref="World.Post"/>) through the console's own account commands (<see cref="AccountCommands"/>), and is written
 /// to the log as an audit line; passwords and hashes never are.
 /// </summary>
-public sealed class WebPanel : IDisposable
+public sealed partial class WebPanel : IDisposable
 {
     private const string Cookie = "alp_session";
     private static readonly TimeSpan WorldTimeout = TimeSpan.FromSeconds(10);
@@ -78,6 +78,7 @@ public sealed class WebPanel : IDisposable
             switch (r.Method, r.Path)
             {
                 case ("GET", "/"): return await Status(r);
+                case ("GET", "/shop") or ("POST","/shop/confirm"): return await LocalShop(r);
                 case ("GET", "/register"): return RegisterPage(r, null, false);
                 case ("POST", "/register"): return await Register(r);
                 case ("GET", "/login"): return LoginPage(null);
@@ -223,6 +224,8 @@ public sealed class WebPanel : IDisposable
             .Append(Row("Rules", _world.Config.Preset.ToString()))
             .Append(Row("Registration", RegistrationOpen ? "<a href=\"/register\">open</a>" : "closed", raw: true))
             .Append("</table></div>");
+        if (Systems.LocalStore.Enabled(_world) && IPAddress.IsLoopback(r.Remote))
+            body.Append("<p><a href='/shop'>Browse the local gold store</a></p>");
         return Page("Status", body.ToString(), null);
     }
 

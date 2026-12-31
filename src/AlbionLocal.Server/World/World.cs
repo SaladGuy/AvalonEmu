@@ -40,6 +40,8 @@ public sealed class World : IDisposable
         Mail = characters as IMailStore;
         ItemValues = new ItemValues(items);
         Traders = new Systems.MarketTraders(this);
+        Standings = new Systems.LocalRankings(this);
+        Exchange = new Systems.LocalExchange(this);
         _rates = config.Rates;
         MobAi = config.MobAi;
         Parties = new Systems.Parties(this);
@@ -116,6 +118,10 @@ public sealed class World : IDisposable
     public ItemValues ItemValues { get; }
     /// <summary>Simulated city and Black Market traders (<see cref="Systems.MarketTraders"/>).</summary>
     public Systems.MarketTraders Traders { get; }
+    /// <summary>Local fame rankings (<see cref="Systems.LocalRankings"/>).</summary>
+    public Systems.LocalRankings Standings { get; }
+    /// <summary>Local gold-for-silver exchange (<see cref="Systems.LocalExchange"/>).</summary>
+    public Systems.LocalExchange Exchange { get; }
 
     /// <summary>The marketplace's orders (stage 6d): the repository's own when it has one (SQLite); null = no market (every list is empty).</summary>
     public IMarketStore? Market { get; init; }
@@ -701,7 +707,10 @@ public sealed class World : IDisposable
         // report's 1-2 s ticks named only "sessions and saves", which held all of them).
         foreach (var map in Maps.Maps)
             foreach (var player in map.Players.Values)
+            {
                 player.Session.UpdateKeepalive(now);
+                if (Config.LocalEconomy) player.Session.UpdateEconomy(now);
+            }
         Profile.Mark("keepalives");
         Parties.Update(now); // party invitations that time out, members whose cluster change never arrived
         Profile.Mark("parties");
