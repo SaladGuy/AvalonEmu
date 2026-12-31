@@ -43,7 +43,11 @@ public sealed partial class WebPanel
         if (message.Length>0) b.Append($"<div class=note>{WebUtility.HtmlEncode(message)}</div>");
         if (LocalStore.Find(w,selected) is {} item)
             b.Append($"<form method=post action='/shop/confirm'><input type=hidden name=ticket value='{token}'><div><h2>{item.Title}</h2><p>{item.Detail}</p></div><button>Confirm for {item.Gold} gold</button><a href='/shop'>Cancel</a></form>");
-        b.Append("<nav><a href='#equipment'>Equipment</a><a href='#mounts'>Mounts</a><a href='#supplies'>Supplies</a></nav>");
+        b.Append("<nav>");
+        for (int i=1;i<LocalStore.Categories.Length;i++)
+            if (LocalStore.Catalog(w,i).Any())
+                b.Append($"<a href='#{LocalStore.Categories[i].ToLowerInvariant()}'>{LocalStore.Categories[i]}</a>");
+        b.Append("</nav>");
         for (int i=1;i<LocalStore.Categories.Length;i++)
         {
             var offers=LocalStore.Catalog(w,i).ToArray();

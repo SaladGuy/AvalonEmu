@@ -19,10 +19,21 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.BuyVanityUnlocks)]
     private AlbionResponse? BuyVanityUnlocks(BuyVanityUnlocksRequest req)
     {
-        if (Player is { } p)
+        if (Player is { } p && LocalStore.Enabled(world))
         {
-            Expeditions.Tell(p, Vanity.NotForSale);
-            Log.Info(Name, $"'{p.Character.Name}' tried to buy vanity unlock(s) {string.Join(", ", req.du ?? [])}: refused (content only)");
+            if (LocalStore.BuyVanityDirect(p, req.du ?? [], req.dv, out var msg))
+            {
+                LocalNotice(msg);
+                return new GenericResponse();
+            }
+            LocalNotice(msg, error: true);
+            Log.Info(Name, $"'{p.Character.Name}' vanity purchase [{string.Join(", ", req.du ?? [])}] refused: {msg}");
+            return new GenericResponse { ReturnCode = Vanity.Refused };
+        }
+        if (Player is { } p2)
+        {
+            Expeditions.Tell(p2, Vanity.NotForSale);
+            Log.Info(Name, $"'{p2.Character.Name}' tried to buy vanity unlock(s) {string.Join(", ", req.du ?? [])}: refused (content only)");
         }
         return new GenericResponse { ReturnCode = Vanity.Refused };
     }
