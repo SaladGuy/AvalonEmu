@@ -146,17 +146,37 @@ public static partial class MarketTradersTest
         using var t=Market();
         var c=t.P.Character;
         c.Gold=3*U;
+        long startSilver=c.Silver;
         long ask=t.W.Exchange.Rate(true);
-        var bid=new GoldMarketCreateBuyOrderRequest{pc=U,pd=ask-20*U};
+        long bidLimit=ask-20*U;
+        var bid=new GoldMarketCreateBuyOrderRequest{pc=U,pd=bidLimit};
         Check(t.Call(bid).ReturnCode==0 && t.Call(bid).ReturnCode!=0 && c.Goals?.BuyGold!=null,"one per side");
+        Check(c.Silver==startSilver-bidLimit && c.Goals!.BuyGold!.Reserved==bidLimit,"buy order reserves silver");
         t.W.Saves.Flush();
         Check(t.Repo.Find(c.Id)?.Goals?.BuyGold==c.Goals?.BuyGold && t.Call(new GoldMarketCancelOrderRequest{pb=true}).ReturnCode==0 && c.Goals?.BuyGold==null,"saved and canceled");
+        Check(c.Silver==startSilver,"cancel refunds reserved silver");
         Check(t.Call(new GoldMarketCreateSellOrderRequest{pg=U,ph=ask*2}).ReturnCode==0,"sell order");
+        Check(c.Gold==2*U && c.Goals!.SellGold!.Reserved==U,"sell order reserves gold");
         t.EconomyTime=t.EconomyTime.AddDays(2);
         t.W.Exchange.Settle(t.P);
-        Check(c.Goals?.SellGold==null && c.Gold==3*U,"expired without debit");
+        Check(c.Goals?.SellGold==null && c.Gold==3*U,"expired sell order refunds reserved gold");
+        // Verify a resting buy order still fills even if the player spends all remaining unreserved silver,
+        // and refunds any price improvement when the market moves below the limit.
+        long highAsk=t.W.Exchange.Rate(true);
+        long highLimit=highAsk-1*U;
+        Check(t.W.Exchange.Place(t.P,true,U,highLimit,out _),"resting buy order placed");
+        c.Silver=0;
+        for (int step=0; step<336 && t.W.Exchange.Rate(true)>highLimit; step++)
+            t.EconomyTime=t.EconomyTime.AddMinutes(30);
+        if (c.Goals?.BuyGold is {} pending && t.EconomyTime.Ticks>=pending.Until)
+            c.Goals.BuyGold = pending with { Until = t.EconomyTime.Ticks + TimeSpan.TicksPerHour };
+        long fillAsk=t.W.Exchange.Rate(true);
+        Check(fillAsk<=highLimit,"found lower ask on price curve");
+        t.W.Exchange.Settle(t.P);
+        Check(c.Goals?.BuyGold==null && c.Gold==4*U && c.Silver==highLimit-fillAsk,"reserved buy order fills despite zero free silver and refunds price improvement");
+        c.Silver=startSilver;
         var rate=t.W.Exchange.Rate(true);
-        Check(t.W.Exchange.Place(t.P,true,U,rate,out _) && c.Gold==4*U,"marketable bid");
+        Check(t.W.Exchange.Place(t.P,true,U,rate,out _) && c.Gold==5*U,"marketable bid");
     }
     static void Ranks()
     {
