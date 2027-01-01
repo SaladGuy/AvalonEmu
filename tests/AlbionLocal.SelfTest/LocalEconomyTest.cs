@@ -91,12 +91,12 @@ public static partial class MarketTradersTest
         c.Gold=240*U;c.Silver=30433*U;
         long ask=t.W.Exchange.Rate(true), bid=t.W.Exchange.Rate(false);
         var price=Wire<GoldMarketGetBuyOfferResponse>(t.Call(new GoldMarketGetBuyOfferRequest { pk=2*U }));
-        Check(price.a5v==ask*2 && price.a5w==ask*2 && bid<ask && bid>0,"two gold quote puts silver in both Param(0) and Param(1)");
+        Check(price.a5v==ask*2 && price.a5w==ask && bid<ask && bid>0,"two gold quote puts total silver in Param(0) and unit price in Param(1)");
         // The client echoes Param(0) (total silver) back as o9 in BuyGold.
         var bought=Wire<GoldMarketBuyGoldResponse>(t.Call(new GoldMarketBuyGoldRequest {o8=2*U,o9=price.a5v}));
         Check(bought.a5d==2*U && bought.a5f==ask*2 && c.Silver==30433*U-ask*2 && c.Gold==242*U,"debited exactly once");
         var sell=Wire<GoldMarketGetSellOfferResponse>(t.Call(new GoldMarketGetSellOfferRequest{pm=2*U}));
-        Check(sell.a6c==bid*2 && sell.a6d==bid*2,"sell offer puts total silver in Param(0) and Param(1)");
+        Check(sell.a6c==bid*2 && sell.a6d==bid,"sell offer puts total silver in Param(0) and unit price in Param(1)");
         // A later 1-gold refresh replaces the stamp; the echoed 2-gold total still matches the live quote.
         t.Call(new GoldMarketGetSellOfferRequest{pm=U});
         Check(t.Call(new GoldMarketSellGoldRequest{po=2*U,pp=sell.a6c}).ReturnCode==0 && c.Gold==240*U,"sell using Param(0) after refresh");
@@ -105,13 +105,19 @@ public static partial class MarketTradersTest
         t.W.Saves.Flush();
         var copy=t.Repo.Find(c.Id)!;
         Check(copy.Gold==c.Gold && copy.Silver==c.Silver,"saved");
-        // Silver-input quotes (both buy and sell) and execution from silver-box quotes.
+        // Silver-input quotes return (gold, unitPrice); client computes silver = gold * unitPrice and re-querying stabilizes.
         var budget=Wire<GoldMarketGetBuyOfferFromSilverResponse>(t.Call(new GoldMarketGetBuyOfferFromSilverRequest{pl=ask*3+100}));
-        Check(budget.a5t==3*U && budget.a5u==ask*3,"budget rounds down");
-        Check(t.Call(new GoldMarketBuyGoldRequest{o8=budget.a5t,o9=budget.a5u}).ReturnCode==0 && c.Gold==243*U,"buy from silver quote");
-        var proceeds=Wire<GoldMarketGetSellOfferFromSilverResponse>(t.Call(new GoldMarketGetSellOfferFromSilverRequest{pn=bid+100}));
-        Check(proceeds.a6a==2*U && proceeds.a6b==2*bid,"proceeds round up");
-        Check(t.Call(new GoldMarketSellGoldRequest{po=proceeds.a6a,pp=proceeds.a6b}).ReturnCode==0 && c.Gold==241*U,"sell from silver quote");
+        Check(budget.a5t==3*U && budget.a5u==ask,"budget rounds down and returns unit price");
+        long budgetSilver=budget.a5t/U*budget.a5u;
+        var budgetRequery=Wire<GoldMarketGetBuyOfferFromSilverResponse>(t.Call(new GoldMarketGetBuyOfferFromSilverRequest{pl=budgetSilver}));
+        Check(budgetRequery.a5t==3*U && budgetRequery.a5u==ask,"buy silver-box Enter re-query is a fixed point");
+        Check(t.Call(new GoldMarketBuyGoldRequest{o8=budgetRequery.a5t,o9=budgetSilver}).ReturnCode==0 && c.Gold==243*U,"buy from silver quote");
+        var proceeds=Wire<GoldMarketGetSellOfferFromSilverResponse>(t.Call(new GoldMarketGetSellOfferFromSilverRequest{pn=bid*8+100}));
+        Check(proceeds.a6a==9*U && proceeds.a6b==bid,"proceeds round up and return unit price");
+        long proceedsSilver=proceeds.a6a/U*proceeds.a6b;
+        var proceedsRequery=Wire<GoldMarketGetSellOfferFromSilverResponse>(t.Call(new GoldMarketGetSellOfferFromSilverRequest{pn=proceedsSilver}));
+        Check(proceedsRequery.a6a==9*U && proceedsRequery.a6b==bid,"sell silver-box Enter re-query is a fixed point");
+        Check(t.Call(new GoldMarketSellGoldRequest{po=proceedsRequery.a6a,pp=proceedsSilver}).ReturnCode==0 && c.Gold==234*U,"sell from silver quote");
         var graph=Wire<GoldMarketGetAverageInfoResponse>(t.Call(new GoldMarketGetAverageInfoRequest {pj=0}));
         Check(graph.a5r is {Length:24} && graph.a5s is {Length:24} && graph.a5s.SequenceEqual(graph.a5s.Order()) && graph.a5r.All(x=>x>0),"graph");
     }
