@@ -124,6 +124,7 @@ public static class AlbionTests
         var stubs = OpcodeStubs.Load(Path.Combine(DataDir(), "..", "content", "opcode-stubs.json"), HandlerOf);
         Check(stubs.KindOf(OperationCodes.GetArenaRankings) is null && stubs.KindOf(OperationCodes.BuyPremium) == OpcodeStubs.StubKind.Response
               && stubs.KindOf(OperationCodes.QueryAllianceGuildStats) == OpcodeStubs.StubKind.Silent
+            && stubs.KindOf(OperationCodes.GetClusterInstanceInfoForStaticCluster) == OpcodeStubs.StubKind.Silent
               && stubs.KindOf(OperationCodes.CastStart) is null && stubs.KindOf(OperationCodes.RegisterToObject) is null
               && stubs.KindOf(OperationCodes.PartyFinderRegisterApplicants) is null && stubs.KindOf(OperationCodes.GetCharacterStats) is null
               && stubs.KindOf(OperationCodes.Move) is null,
