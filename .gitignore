@@ -4,6 +4,9 @@ obj/
 *.user
 .vs/
 
+# Dashboard frontend packages (the built dashboard/dist is committed so a publish works without Node)
+dashboard/node_modules/
+
 # Saves and runtime state (not versioned, see ARCHITECTURE.md §5.3)
 data/characters.json
 data/characters.json.migrated*

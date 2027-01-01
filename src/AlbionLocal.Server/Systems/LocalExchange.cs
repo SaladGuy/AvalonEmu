@@ -9,8 +9,16 @@ public sealed class LocalExchange(World world)
 {
     public const long Unit = Pricing.A7m, MaxAmount = 100_000 * Unit;
     private const long Interval=30*TimeSpan.TicksPerMinute;
+    private const int RecentLimit = 24;
+    private readonly List<GoldFill> _recent = [];
     public long Clock => world.GameNow;
     public bool Enabled => world.Config.LocalEconomy;
+
+    /// <summary>A completed gold buy or sell, amounts in a7m raw.</summary>
+    public sealed record GoldFill(long At, string Character, bool Buy, long Gold, long Silver);
+
+    /// <summary>The newest fills first. In-memory only: a restart starts empty.</summary>
+    public IReadOnlyList<GoldFill> Recent => _recent;
 
     public long Rate(bool buying, long? ticks=null)
     {
@@ -75,6 +83,8 @@ public sealed class LocalExchange(World world)
         // half-paid balance in UpdateMoney or in a scheduled save.
         Wallet.Set(p,buy?c.Silver-total:c.Silver+total,buy?c.Gold+amount:c.Gold-amount);
         world.Saves.SaveNow(c);
+        _recent.Insert(0, new GoldFill(Clock, c.Name, buy, amount, total));
+        if (_recent.Count > RecentLimit) _recent.RemoveAt(_recent.Count - 1);
         msg=$"{(buy ? "Bought" : "Sold")} {amount/Unit:N0} gold for {total/Unit:N0} silver.";
         return true;
     }

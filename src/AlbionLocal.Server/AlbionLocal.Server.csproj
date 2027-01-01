@@ -20,6 +20,44 @@
     <Nullable>enable</Nullable>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
+    <DashboardDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\dashboard'))</DashboardDir>
+    <DashboardDist>$(DashboardDir)\dist</DashboardDist>
   </PropertyGroup>
+
+  <!-- Rebuild the dashboard when Node is available; otherwise keep the committed dashboard/dist. -->
+  <Target Name="BuildAvalonDashboard" BeforeTargets="BeforeBuild" Condition="'$(SkipDashboardBuild)' != 'true' AND Exists('$(DashboardDir)/package.json')">
+    <Exec Command="npm --version" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="NpmExitCode" />
+    </Exec>
+    <Exec Command="npm ci" WorkingDirectory="$(DashboardDir)" Condition="'$(NpmExitCode)' == '0' AND Exists('$(DashboardDir)/package-lock.json')" />
+    <Exec Command="npm install" WorkingDirectory="$(DashboardDir)" Condition="'$(NpmExitCode)' == '0' AND !Exists('$(DashboardDir)/package-lock.json')" />
+    <Exec Command="npm run build" WorkingDirectory="$(DashboardDir)" Condition="'$(NpmExitCode)' == '0'" />
+    <Warning Text="npm is not on PATH: the server will serve the committed dashboard/dist. Install Node.js to rebuild the dashboard."
+             Condition="'$(NpmExitCode)' != '0' AND Exists('$(DashboardDist)/index.html')" />
+    <Error Text="Dashboard build needs Node.js (npm) or a committed dashboard/dist/index.html."
+           Condition="'$(NpmExitCode)' != '0' AND !Exists('$(DashboardDist)/index.html')" />
+  </Target>
+
+  <Target Name="CopyAvalonDashboard" AfterTargets="Build">
+    <RemoveDir Directories="$(OutputPath)wwwroot\dashboard" Condition="Exists('$(DashboardDist)/index.html')" />
+    <ItemGroup>
+      <_AvalonDashboard Include="$(DashboardDist)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_AvalonDashboard)"
+          DestinationFiles="@(_AvalonDashboard->'$(OutputPath)wwwroot\dashboard\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"
+          Condition="'@(_AvalonDashboard)' != ''" />
+  </Target>
+
+  <Target Name="CopyAvalonDashboardPublish" AfterTargets="Publish">
+    <RemoveDir Directories="$(PublishDir)wwwroot\dashboard" Condition="'$(PublishDir)' != '' AND Exists('$(DashboardDist)/index.html')" />
+    <ItemGroup>
+      <_AvalonDashboardPublish Include="$(DashboardDist)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_AvalonDashboardPublish)"
+          DestinationFiles="@(_AvalonDashboardPublish->'$(PublishDir)wwwroot\dashboard\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"
+          Condition="'@(_AvalonDashboardPublish)' != '' AND '$(PublishDir)' != ''" />
+  </Target>
 
 </Project>

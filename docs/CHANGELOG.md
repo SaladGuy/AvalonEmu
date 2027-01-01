@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-31 — Live dashboard on the web panel
+
+- **Dashboard**: the web panel serves a read-only dashboard at `/dashboard` and JSON under `/api/dashboard/*` (status, players, wallets with display silver and gold, bag market value, gold exchange, fame rankings, simulated market and Black Market quotes, local shop catalog). The status page and the start log link to it. Cross-origin reads stay off unless `Web:DashboardCors` is true. No schema change.
+
 ## 2026-12-31 — Guild vault, the guild's own access tags, Join and matchmaking in the Abyssal Depths
 
 The database goes to **schema v57** (new tables only, upgraded at the first start; back it up first, an older server cannot open it afterwards). Not checked with the real client yet: the messages are read from the client's code and data, no recording of them exists. Reports are welcome.

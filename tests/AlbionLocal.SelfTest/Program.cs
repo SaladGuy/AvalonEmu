@@ -146,6 +146,7 @@ tests.AddRange(SmugglerTest.All);
 tests.AddRange(HuntTest.All);
 tests.AddRange(StaticDungeonTest.All);
 tests.AddRange(WebPanelTest.All);
+tests.AddRange(DashboardApiTest.All);
 tests.AddRange(InternalApiTest.All);
 
 tests.AddRange(TerritoryTest.All);

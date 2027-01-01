@@ -66,6 +66,7 @@ the `pve` preset turns the PvE-friendly additions on. What changed lately: [docs
   and follow its quests through departure to a starter town, in a private instance per character (contributed in
   PR #1; not every branch is visually verified yet).
 - **Web panel** (`http://127.0.0.1:8080/`): status, registration, admin pages (players, accounts, bans, log, backups).
+- **Dashboard** (`http://127.0.0.1:8080/dashboard`): a read-only live view of status, wallets, gold, markets, rankings and the local shop. The server hosts the built files; see [dashboard/README.md](dashboard/README.md).
 - **Internal website API** (optional, loopback and token-protected): see [docs/INTERNAL_API.md](docs/INTERNAL_API.md).
 
 Modding (C# plugins, no-code rules, the Studio editor, ModKit content packs, extra action bars) and optional client
@@ -87,6 +88,7 @@ The detailed, per-feature reference (English) is in [docs/REFERENCE.md](docs/REF
 | `modules/` | Server modules: one folder per module, with working examples in `modules/examples` |
 | `tests/AlbionLocal.SelfTest` | Offline self-test with an in-process client (no network, no real client needed to run it, but it reads the GameData files) |
 | `tools/AlbionLocal.CapDecode` | Decoder for packet captures of your own sessions |
+| `dashboard/` | Static live dashboard, served by the web panel at `/dashboard` |
 | `tools/start-server.ps1` | Builds the server and starts it against your client's GameData (`-GameDir`) |
 | `config/common.jsonc` | Server settings (every key optional, commented) |
 | `content/` | Server-side content: spawns, kits, events, dungeons, goals, bots and other tunables |

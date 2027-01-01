@@ -49,8 +49,10 @@ public sealed partial class WebPanel : IDisposable
         _backup = backup;
         _clientBuild = clientBuild;
         _http = new MiniHttp(new IPEndPoint(options.BindAddress, options.Port), Handle);
-        Log.Info("web", $"web panel on http://{(options.BindAddress.Equals(IPAddress.Any) ? "127.0.0.1" : options.BindAddress.ToString())}:{EndPoint.Port}/"
+        var host = options.BindAddress.Equals(IPAddress.Any) ? "127.0.0.1" : options.BindAddress.ToString();
+        Log.Info("web", $"web panel on http://{host}:{EndPoint.Port}/"
             + (IPAddress.IsLoopback(options.BindAddress) ? " (this PC only, Web:BindAddress)" : $" (bound to {options.BindAddress}: reachable from other PCs, plain HTTP)"));
+        Log.Info("web", $"Dashboard: http://{host}:{EndPoint.Port}/dashboard");
     }
 
     public IPEndPoint EndPoint => _http.EndPoint;
@@ -73,6 +75,8 @@ public sealed partial class WebPanel : IDisposable
     {
         try
         {
+            if (r.Path.StartsWith("/api/dashboard", StringComparison.Ordinal) || r.Path == "/dashboard" || r.Path.StartsWith("/dashboard/", StringComparison.Ordinal))
+                return await Dashboard(r);
             if (r.Method is not ("GET" or "POST")) return Text(405, "GET and POST only");
             if (r.Method == "POST" && !SameOrigin(r)) return Text(403, "cross-site request refused");
             switch (r.Method, r.Path)
@@ -223,9 +227,11 @@ public sealed partial class WebPanel : IDisposable
             .Append(Row("Client build", _clientBuild ?? "unknown"))
             .Append(Row("Rules", _world.Config.Preset.ToString()))
             .Append(Row("Registration", RegistrationOpen ? "<a href=\"/register\">open</a>" : "closed", raw: true))
+            .Append(Row("Dashboard", "<a href=\"/dashboard\">open the live dashboard</a>", raw: true))
             .Append("</table></div>");
         if (Systems.LocalStore.Enabled(_world) && IPAddress.IsLoopback(r.Remote))
             body.Append("<p><a href='/shop'>Browse the local gold store</a></p>");
+        body.Append("<p><a href='/dashboard'>Dashboard</a></p>");
         return Page("Status", body.ToString(), null);
     }
 
@@ -587,8 +593,8 @@ public sealed partial class WebPanel : IDisposable
     private static WebResponse Page(string title, string body, AdminSession? s, int status = 200, string head = "")
     {
         var nav = s is null
-            ? "<a href=\"/\">Status</a><a href=\"/register\">Register</a><a href=\"/login\">Admin</a>"
-            : "<a href=\"/\">Status</a><a href=\"/admin/players\">Players</a><a href=\"/admin/accounts\">Accounts</a><a href=\"/admin/log\">Log</a><a href=\"/admin/backups\">Backups</a>"
+            ? "<a href=\"/\">Status</a><a href=\"/dashboard\">Dashboard</a><a href=\"/register\">Register</a><a href=\"/login\">Admin</a>"
+            : "<a href=\"/\">Status</a><a href=\"/dashboard\">Dashboard</a><a href=\"/admin/players\">Players</a><a href=\"/admin/accounts\">Accounts</a><a href=\"/admin/log\">Log</a><a href=\"/admin/backups\">Backups</a>"
               + $"<form method=post action=\"/logout\" class=inline><input type=hidden name=csrf value=\"{s.Csrf}\"><button class=link>Log out {H(s.Name)}</button></form>";
         var flash = "";
         if (s?.Flash is { } f)
