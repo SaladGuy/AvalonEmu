@@ -1,0 +1,38 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and self-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.405'
+
+      - name: Restore
+        run: dotnet restore AlbionLocal.slnx
+
+      - name: Build
+        run: dotnet build AlbionLocal.slnx --configuration Release --no-restore
+
+      - name: Self-test without GameData
+        run: dotnet tests/AlbionLocal.SelfTest/bin/Release/net10.0/AlbionLocal.SelfTest.dll --skip-missing-gamedata

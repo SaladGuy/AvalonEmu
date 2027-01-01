@@ -15,6 +15,8 @@ public static class LabTests
     private static void Options()
     {
         Check(TestRunOptions.Parse([]).ClientGameData is null, "legacy data path remains default");
+        Check(!TestRunOptions.Parse([]).SkipMissingGameData && TestRunOptions.Parse(["--skip-missing-gamedata"]).SkipMissingGameData,
+            "missing GameData fails by default and is skipped only when requested");
         var options = TestRunOptions.Parse(["--client-gamedata=folder with spaces", "--only=udp", "--report=report.json", "--protocol-trace"]);
         Check(options.ClientGameData == Path.GetFullPath("folder with spaces") && options.Only == "udp"
             && options.Trace && options.Report == Path.GetFullPath("report.json"), "options with spaces parsed");

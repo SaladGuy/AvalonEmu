@@ -136,7 +136,7 @@ dotnet run --project tests/AlbionLocal.SelfTest -- --client-gamedata="C:/Games/A
 ```
 
 `--only=<text>` runs the tests whose names contain the text, `--part=<i>/<n>` every n-th test (n processes share the suite), `--report=<file>` writes a JSON report, `--sweep=<file>` casts
-every item spell instead and writes what each did (with `--sweep-mobs` every mob spell), `--help` lists the options.
+every item spell instead and writes what each did (with `--sweep-mobs` every mob spell), `--skip-missing-gamedata` (used by CI) skips tests that need the client's GameData when its folder does not exist, `--help` lists the options. The self-test exits with 1 when any test fails; skipped tests do not count as failures.
 
 Comparisons against generated "golden" data files are skipped, because those files are not published.
 

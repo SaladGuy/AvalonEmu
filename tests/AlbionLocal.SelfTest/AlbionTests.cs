@@ -17,6 +17,7 @@ namespace AlbionLocal.SelfTest;
 public static class AlbionTests
 {
     internal static string? ClientGameDataOverride { get; set; }
+    internal static bool SkipMissingGameData { get; set; }
     public static IEnumerable<(string, Action)> All =>
     [
         ("albion serializer round trip", SerializerRoundTrip),
@@ -591,8 +592,15 @@ public static class AlbionTests
     internal static TimeSpan ClientLoadTime => LoadedClient.Value.Time;
 
     /// <summary>The default Paths:ClientGameData taken from the server folder (the parent of <see cref="DataDir"/>).</summary>
-    internal static string ClientGameDataDir() => ClientGameDataOverride
-        ?? Path.GetFullPath(ServerConfig.DefaultClientGameData, Path.Combine(DataDir(), ".."));
+    internal static string ClientGameDataDir()
+    {
+        var dir = ClientGameDataOverride
+            ?? Path.GetFullPath(ServerConfig.DefaultClientGameData, Path.Combine(DataDir(), ".."));
+        // --skip-missing-gamedata (CI): only an absent folder skips the test; an incomplete or broken one still fails.
+        if (SkipMissingGameData && !Directory.Exists(dir))
+            throw new TestSkippedException($"Paths:ClientGameData: {dir} not found");
+        return dir;
+    }
 
     /// <summary>A hand-made item table from rows in the data/items.tsv layout (index, uniquename, kind, slot, tier, durability).</summary>
     internal static ItemStore Items(params string[] rows) => new(rows.Select(TsvTemplate));

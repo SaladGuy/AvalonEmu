@@ -575,11 +575,13 @@ dotnet run --project tests/AlbionLocal.SelfTest -- --client-gamedata="C:/Games/A
 ```
 
 The last line sums up the run, for example `17 passed, 0 failed, 0 skipped; 17 selected`. Log lines with `Warn` during
-a run are often the tests provoking errors on purpose; what counts is that summary.
+a run are often the tests provoking errors on purpose; what counts is that summary. The exit code is 1 when any test
+fails and 2 for invalid options, no selected tests or a report that cannot be written. Skipped tests are not failures.
 
 | Option | Meaning |
 |---|---|
 | `--client-gamedata=<folder>` | The GameData folder |
+| `--skip-missing-gamedata` | Skip tests that need GameData when its folder does not exist (used by CI); otherwise they fail |
 | `--only=<text>` | Run only tests whose names contain the text |
 | `--part=<i>/<n>` | Run every n-th test from the i-th on: start n processes, 1/n to n/n, to run the whole suite side by side |
 | `--report=<file.json>` | Also write a JSON report |
