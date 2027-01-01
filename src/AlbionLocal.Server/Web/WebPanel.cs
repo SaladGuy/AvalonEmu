@@ -83,6 +83,7 @@ public sealed partial class WebPanel : IDisposable
             {
                 case ("GET", "/"): return await Status(r);
                 case ("GET", "/shop") or ("POST","/shop/confirm"): return await LocalShop(r);
+                case ("GET", var p) when p.StartsWith("/shop/img/", StringComparison.Ordinal): return await LocalShopImage(r);
                 case ("GET", "/register"): return RegisterPage(r, null, false);
                 case ("POST", "/register"): return await Register(r);
                 case ("GET", "/login"): return LoginPage(null);

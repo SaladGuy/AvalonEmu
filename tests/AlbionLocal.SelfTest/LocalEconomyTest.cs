@@ -213,7 +213,7 @@ public static partial class MarketTradersTest
         Check(menu.dx5!.Length>1 && menu.dx7!.Length==menu.dx5.Length,"categories");
         var category=Wire<GetShopTilesForCategoryResponse>(t.Call(new GetShopTilesForCategoryRequest{o0=1}));
         var tile=Wire<ShopTileUpdateEvent>(Event(t,EventCodes.ShopTileUpdate));
-        Check(category.a4l is [1] && tile.dw3==1 && tile.dxd is [Sword] && tile.dxe is [1],"only installed offers");
+        Check(category.a4l is [1] && tile.dw3==1 && tile.dw6==1 && tile.dxk==0 && tile.dxd is [Sword] && tile.dxe is [1] && tile.dxb!.EndsWith("/shop/img/1.png") && tile.dxc==tile.dxb && tile.dxv is [1],"only installed offers with full-column layout and image url");
         Check(!LocalStore.Buy(t.P,1,out _) && t.P.Inventory.Bag.Count==3,"no free purchase");
         c.Gold=240*U;
         Check(!LocalStore.Buy(t.P,999,out _) && LocalStore.Buy(t.P,1,out _) && c.Gold==234*U && t.P.Inventory.Bag[3]!.Quality==3,"one correct delivery and charge");
@@ -281,7 +281,14 @@ public static partial class MarketTradersTest
             using var resp=Drive(http.GetAsync(path));
             return resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         }
-        Check(Catalog("/shop").Contains(".shop buy 1") && c.Gold==240*U,"read only");
+        Check(Catalog("/shop").Contains(".shop buy 1") && Catalog("/shop").Contains("/shop/img/1.png") && c.Gold==240*U,"read only");
+        using (var imgResp=Drive(http.GetAsync("/shop/img/1.png")))
+        {
+            var bytes=imgResp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            Check(imgResp.IsSuccessStatusCode && imgResp.Content.Headers.ContentType?.MediaType=="image/png" && bytes.Length>100 && bytes[0]==0x89 && bytes[1]==0x50 && bytes[2]==0x4E && bytes[3]==0x47,"shop card png served");
+        }
+        using (var missingImg=Drive(http.GetAsync("/shop/img/99999.png")))
+            Check(missingImg.StatusCode==HttpStatusCode.NotFound,"unknown shop image returns 404");
         var url=Wire<GetShopPurchaseUrlResponse>(t.Call(new GetShopPurchaseUrlRequest{oy=1})).a4j!;
         var uri=new Uri(url);
         Check(uri.Host=="127.0.0.1" && Catalog(uri.PathAndQuery).Contains("Confirm for 6 gold") && c.Gold==240*U,"loopback checkout");

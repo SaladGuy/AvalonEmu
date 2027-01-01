@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using AlbionLocal.Server.Game;
@@ -7,6 +10,26 @@ namespace AlbionLocal.Server.Web;
 
 public sealed partial class WebPanel
 {
+    private static readonly ConcurrentDictionary<int, byte[]> ShopPngCache = new();
+
+    private async Task<WebResponse> LocalShopImage(WebRequest request)
+    {
+        if (!IPAddress.IsLoopback(request.Remote) || !IPAddress.IsLoopback(_options.BindAddress)
+            || !LocalStore.Enabled(_world)) return Text(404, "Local shop unavailable");
+        const string prefix = "/shop/img/";
+        const string suffix = ".png";
+        var path = request.Path;
+        if (!path.StartsWith(prefix, StringComparison.Ordinal) || !path.EndsWith(suffix, StringComparison.Ordinal))
+            return Text(404, "Not found");
+        var idSpan = path.AsSpan(prefix.Length, path.Length - prefix.Length - suffix.Length);
+        if (!int.TryParse(idSpan, out int offerId) || offerId <= 0)
+            return Text(404, "Invalid offer");
+        var offer = await OnWorld(() => LocalStore.Find(_world, offerId));
+        if (offer is null) return Text(404, "Offer not found");
+        byte[] png = ShopPngCache.GetOrAdd(offer.Id, _ => BuildShopCardPng(offer));
+        return new WebResponse(200, "", "image/png") { Bytes = png, CacheControl = "public, max-age=3600" };
+    }
+
     private async Task<WebResponse> LocalShop(WebRequest request)
     {
         if (!IPAddress.IsLoopback(request.Remote) || !IPAddress.IsLoopback(_options.BindAddress)
@@ -56,22 +79,225 @@ public sealed partial class WebPanel
             b.Append($"<section id='{section.ToLowerInvariant()}'><h2>{section} <small>{offers.Length:00}</small></h2><div class=grid>");
             foreach(var o in offers)
             {
-                var art=o.Id switch {
-                    1 or 12 => "M8 40L38 10L50 6L46 18L16 48M7 31L25 49M15 42L6 51",
-                    2 => "M10 6Q54 15 48 48L10 6M8 47L47 8M35 9L47 8L46 20",
-                    3 => "M8 9L20 6Q28 22 36 6L48 9L44 25L40 22L40 46L28 50L16 46L16 22L12 25ZM16 23L28 30L40 23",
-                    4 => "M18 17Q18 4 28 4Q38 4 38 17M10 19L10 46Q28 52 46 46V19Q28 12 10 19ZM10 19L28 32L46 19M28 30V38",
-                    5 or 6 or 7 => "M13 49Q30 41 28 26L12 33L6 27L13 18L21 12L19 5L30 10L38 6L36 14Q50 22 47 49ZM20 20L22 20M36 14L37 29",
-                    8 => "M21 5H35V12H21ZM24 12V21C0 32 12 51 28 51S56 32 32 21V12M13 32Q28 39 43 32",
-                    9 => "M5 26H51Q48 48 28 48Q8 48 5 26ZM16 18C23 13 12 11 19 5M29 18C35 13 24 11 31 5M41 18Q38 13 43 9",
-                    10 => "M5 10Q19 6 28 14Q37 6 51 10V44Q40 40 28 48Q16 40 5 44ZM28 14V48M11 20L21 22M35 22L44 20",
-                    _ => "M5 34L14 12L29 5L44 17L51 39L25 51ZM14 12L25 51L44 17L19 25L5 34"
-                };
-                b.Append($"<article><header><span>NO. {o.Id:00}</span><strong>{o.Gold} gold</strong></header><svg aria-hidden='true' viewBox='0 0 56 56'><path d='{art}'/></svg><h3>{o.Title}</h3><p>{o.Detail}</p><code>.shop buy {o.Id}</code></article>");
+                b.Append($"<article><header><span>NO. {o.Id:00}</span><strong>{o.Gold} gold</strong></header><img src='/shop/img/{o.Id}.png' alt='{WebUtility.HtmlEncode(o.Title)}' width='96' height='96'><h3>{WebUtility.HtmlEncode(o.Title)}</h3><p>{WebUtility.HtmlEncode(o.Detail)}</p><code>.shop buy {o.Id}</code></article>");
             }
             b.Append("</div></section>");
         }
         return b.Append("<footer>Local server only &nbsp; / &nbsp; No real payments</footer></main></body></html>").ToString();
+    }
+
+    private static byte[] BuildShopCardPng(LocalStore.Offer o)
+    {
+        const int W = 256, H = 256;
+        var rgb = new byte[W * H * 3];
+        var (ar, ag, ab) = AccentOf(o);
+
+        // Background gradient with subtle center glow.
+        for (int y = 0; y < H; y++)
+        {
+            double ty = y / (double)(H - 1);
+            for (int x = 0; x < W; x++)
+            {
+                double dx = (x - W / 2.0) / (W / 2.0);
+                double dy = (y - H / 2.0) / (H / 2.0);
+                double glow = Math.Max(0, 1.0 - Math.Sqrt(dx * dx + dy * dy)) * 0.28;
+                byte r = Clamp((int)(18 + 14 * ty + ar * glow));
+                byte g = Clamp((int)(25 + 16 * ty + ag * glow));
+                byte b = Clamp((int)(32 + 18 * ty + ab * glow));
+                int idx = (y * W + x) * 3;
+                rgb[idx] = r; rgb[idx + 1] = g; rgb[idx + 2] = b;
+            }
+        }
+
+        // Double border frame in the tier/category accent color.
+        DrawRectOutline(rgb, W, H, 10, 10, W - 20, H - 20, 3, ar, ag, ab);
+        DrawRectOutline(rgb, W, H, 18, 18, W - 36, H - 36, 1, (byte)(ar / 2), (byte)(ag / 2), (byte)(ab / 2));
+
+        // Category/item emblem in the center.
+        DrawEmblem(rgb, W, H, o, ar, ag, ab);
+
+        // Encode uncompressed-filter-0 RGB scanlines into a standard PNG.
+        var raw = new byte[H * (1 + W * 3)];
+        for (int y = 0; y < H; y++)
+        {
+            int dst = y * (1 + W * 3);
+            raw[dst] = 0;
+            Buffer.BlockCopy(rgb, y * W * 3, raw, dst + 1, W * 3);
+        }
+        using var zms = new MemoryStream();
+        using (var zs = new ZLibStream(zms, CompressionLevel.Fastest, leaveOpen: true))
+            zs.Write(raw, 0, raw.Length);
+        byte[] idat = zms.ToArray();
+
+        using var png = new MemoryStream(idat.Length + 128);
+        png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        var ihdr = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(0, 4), W);
+        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(4, 4), H);
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 2; // RGB
+        WritePngChunk(png, "IHDR"u8, ihdr);
+        WritePngChunk(png, "IDAT"u8, idat);
+        WritePngChunk(png, "IEND"u8, []);
+        return png.ToArray();
+    }
+
+    private static (byte R, byte G, byte B) AccentOf(LocalStore.Offer o)
+    {
+        if (o.PremiumDays > 0) return (243, 192, 107);
+        if (o.VanityId >= 0) return (186, 120, 240);
+        if (o.Item.StartsWith("T3_", StringComparison.Ordinal)) return (88, 174, 232);
+        if (o.Item.StartsWith("T4_", StringComparison.Ordinal)) return (74, 194, 160);
+        if (o.Item.StartsWith("T5_", StringComparison.Ordinal)) return (224, 92, 92);
+        if (o.Item.StartsWith("T6_", StringComparison.Ordinal)) return (235, 146, 62);
+        if (o.Item.StartsWith("T7_", StringComparison.Ordinal)) return (236, 202, 86);
+        if (o.Item.StartsWith("T8_", StringComparison.Ordinal)) return (245, 232, 185);
+        return (233, 187, 115);
+    }
+
+    private static void DrawEmblem(byte[] rgb, int w, int h, LocalStore.Offer o, byte ar, byte ag, byte ab)
+    {
+        int cx = w / 2, cy = h / 2;
+        // Backing medallion ring.
+        DrawCircle(rgb, w, h, cx, cy, 68, 22, 30, 38);
+        DrawRing(rgb, w, h, cx, cy, 68, 63, ar, ag, ab);
+
+        if (o.PremiumDays > 0)
+        {
+            // Royal crown.
+            FillRect(rgb, w, h, cx - 36, cy + 10, 72, 18, ar, ag, ab);
+            DrawTriangle(rgb, w, h, cx - 36, cy + 10, cx - 28, cy - 26, cx - 10, cy + 10, ar, ag, ab);
+            DrawTriangle(rgb, w, h, cx - 14, cy + 10, cx, cy - 36, cx + 14, cy + 10, ar, ag, ab);
+            DrawTriangle(rgb, w, h, cx + 10, cy + 10, cx + 28, cy - 26, cx + 36, cy + 10, ar, ag, ab);
+        }
+        else if (o.VanityId >= 0)
+        {
+            // Four-point cosmetic star.
+            DrawTriangle(rgb, w, h, cx, cy - 46, cx - 14, cy, cx + 14, cy, ar, ag, ab);
+            DrawTriangle(rgb, w, h, cx, cy + 46, cx - 14, cy, cx + 14, cy, ar, ag, ab);
+            DrawTriangle(rgb, w, h, cx - 46, cy, cx, cy - 14, cx, cy + 14, ar, ag, ab);
+            DrawTriangle(rgb, w, h, cx + 46, cy, cx, cy - 14, cx, cy + 14, ar, ag, ab);
+        }
+        else if (o.Category == 2)
+        {
+            // Mount horseshoe / crest.
+            DrawRing(rgb, w, h, cx, cy - 2, 38, 24, ar, ag, ab);
+            FillRect(rgb, w, h, cx - 14, cy + 14, 28, 28, 22, 30, 38);
+            DrawCircle(rgb, w, h, cx, cy - 6, 10, 245, 228, 175);
+        }
+        else if (o.Category == 3)
+        {
+            // Supplies flask / pack.
+            DrawCircle(rgb, w, h, cx, cy + 12, 28, ar, ag, ab);
+            FillRect(rgb, w, h, cx - 10, cy - 34, 20, 26, ar, ag, ab);
+            FillRect(rgb, w, h, cx - 16, cy - 40, 32, 8, 245, 228, 175);
+        }
+        else
+        {
+            // Equipment blade / shield emblem.
+            DrawThickLine(rgb, w, h, cx - 32, cy + 32, cx + 34, cy - 34, 7, 235, 240, 245);
+            DrawThickLine(rgb, w, h, cx - 28, cy + 8, cx - 8, cy + 28, 5, ar, ag, ab);
+            DrawCircle(rgb, w, h, cx - 34, cy + 34, 7, ar, ag, ab);
+        }
+    }
+
+    private static byte Clamp(int v) => (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
+
+    private static void SetPixel(byte[] rgb, int w, int h, int x, int y, byte r, byte g, byte b)
+    {
+        if ((uint)x >= (uint)w || (uint)y >= (uint)h) return;
+        int i = (y * w + x) * 3;
+        rgb[i] = r; rgb[i + 1] = g; rgb[i + 2] = b;
+    }
+
+    private static void FillRect(byte[] rgb, int w, int h, int x0, int y0, int rw, int rh, byte r, byte g, byte b)
+    {
+        for (int y = y0; y < y0 + rh; y++)
+            for (int x = x0; x < x0 + rw; x++)
+                SetPixel(rgb, w, h, x, y, r, g, b);
+    }
+
+    private static void DrawRectOutline(byte[] rgb, int w, int h, int x0, int y0, int rw, int rh, int t, byte r, byte g, byte b)
+    {
+        FillRect(rgb, w, h, x0, y0, rw, t, r, g, b);
+        FillRect(rgb, w, h, x0, y0 + rh - t, rw, t, r, g, b);
+        FillRect(rgb, w, h, x0, y0, t, rh, r, g, b);
+        FillRect(rgb, w, h, x0 + rw - t, y0, t, rh, r, g, b);
+    }
+
+    private static void DrawCircle(byte[] rgb, int w, int h, int cx, int cy, int rad, byte r, byte g, byte b)
+    {
+        int r2 = rad * rad;
+        for (int y = cy - rad; y <= cy + rad; y++)
+            for (int x = cx - rad; x <= cx + rad; x++)
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r2)
+                    SetPixel(rgb, w, h, x, y, r, g, b);
+    }
+
+    private static void DrawRing(byte[] rgb, int w, int h, int cx, int cy, int outer, int inner, byte r, byte g, byte b)
+    {
+        int o2 = outer * outer, i2 = inner * inner;
+        for (int y = cy - outer; y <= cy + outer; y++)
+            for (int x = cx - outer; x <= cx + outer; x++)
+            {
+                int d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                if (d2 <= o2 && d2 >= i2) SetPixel(rgb, w, h, x, y, r, g, b);
+            }
+    }
+
+    private static void DrawThickLine(byte[] rgb, int w, int h, int x0, int y0, int x1, int y1, int rad, byte r, byte g, byte b)
+    {
+        int steps = Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0));
+        for (int i = 0; i <= steps; i++)
+        {
+            int x = steps == 0 ? x0 : x0 + (x1 - x0) * i / steps;
+            int y = steps == 0 ? y0 : y0 + (y1 - y0) * i / steps;
+            DrawCircle(rgb, w, h, x, y, rad, r, g, b);
+        }
+    }
+
+    private static void DrawTriangle(byte[] rgb, int w, int h, int x0, int y0, int x1, int y1, int x2, int y2, byte r, byte g, byte b)
+    {
+        int minX = Math.Min(x0, Math.Min(x1, x2)), maxX = Math.Max(x0, Math.Max(x1, x2));
+        int minY = Math.Min(y0, Math.Min(y1, y2)), maxY = Math.Max(y0, Math.Max(y1, y2));
+        static int Edge(int ax, int ay, int bx, int by, int px, int py) => (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+        for (int y = minY; y <= maxY; y++)
+            for (int x = minX; x <= maxX; x++)
+            {
+                int e0 = Edge(x0, y0, x1, y1, x, y);
+                int e1 = Edge(x1, y1, x2, y2, x, y);
+                int e2 = Edge(x2, y2, x0, y0, x, y);
+                if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
+                    SetPixel(rgb, w, h, x, y, r, g, b);
+            }
+    }
+
+    private static void WritePngChunk(Stream s, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
+    {
+        Span<byte> len = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(len, data.Length);
+        s.Write(len);
+        s.Write(type);
+        s.Write(data);
+        uint crc = PngCrc32(type, data);
+        BinaryPrimitives.WriteUInt32BigEndian(len, crc);
+        s.Write(len);
+    }
+
+    private static uint PngCrc32(ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
+    {
+        uint c = 0xFFFFFFFFu;
+        foreach (byte b in type) c = UpdateCrc(c, b);
+        foreach (byte b in data) c = UpdateCrc(c, b);
+        return c ^ 0xFFFFFFFFu;
+
+        static uint UpdateCrc(uint crc, byte b)
+        {
+            crc ^= b;
+            for (int k = 0; k < 8; k++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+            return crc;
+        }
     }
 
     private const string StoreTop="""
@@ -88,7 +314,7 @@ nav{margin:28px 0;gap:10px}small,header{font:12px system-ui;letter-spacing:1.2px
 strong,small{color:#f3c06b}small{vertical-align:middle}strong{font-size:15px;letter-spacing:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:14px}
 article{border:1px solid #364947;border-radius:10px;padding:20px;background:#1a282b;display:flex;flex-direction:column}
-article p{font-size:14px}svg{width:64px;stroke:#e9bb73;stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round;margin:28px 0 20px}
+article p{font-size:14px}article img{width:96px;height:96px;border-radius:8px;margin:18px 0 14px;display:block}
 code{display:block;color:#a6e2cd;background:#101b1e;padding:10px 12px;border-radius:5px;user-select:all;cursor:text;margin-top:auto}
 .note,form{background:#223a37;margin:20px 0;padding:16px}form h2{margin:0 0 8px}form p{margin:0}button{background:#f2c47e;color:#292014;padding:12px 18px;font:600 16px system-ui;border:0;border-radius:6px;cursor:pointer}
 button:hover{background:#ffdfaa}footer{margin-top:42px;border-top:1px solid #364947}
