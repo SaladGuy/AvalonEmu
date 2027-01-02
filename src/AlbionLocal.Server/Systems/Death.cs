@@ -147,6 +147,11 @@ public static class Death
         {
             // Killed standing (Bots:Pvp:LethalToPlayers); a death after the bot's knockdown counted at the knockdown (BotCombat.KnockedDownPlayer).
             if (cause == Cause.AliveToDead) PvpGoals.OnPvpDeath(victim, map, byBot: true);
+            if (killer.IsPersistentBot)
+            {
+                world.Bots.Persistent.OnPlayerKill(killer, knockdown: false);
+                world.KillHistory.Record(killer, victim, knockdown: false, fame, ticks);
+            }
             killer = null; // the loot and the silver below: no owner
         }
         else if (killer is not null)
@@ -256,6 +261,88 @@ public static class Death
     /// The item loss of <paramref name="rule"/> on <paramref name="victim"/> (see the class), the loot bag and the silver at
     /// <paramref name="at"/>; the victim's items saved at once.
     /// </summary>
+    /// <summary>
+    /// Drops a defeated persistent bot's real worn equipment and bag items like a player, saving the emptied character
+    /// synchronously before placing the loot bag on the map so a crash cannot duplicate gear.
+    /// </summary>
+    public static int DropForPersistentBot(Player bot, Player killer, bool lethal, int attackers, long ticks)
+    {
+        if (bot.Map is not { Grid: not null } map) return 0;
+        var world = bot.World;
+        var settings = Settings(world);
+        var rules = Pvp.RulesOf(world, map);
+        var at = bot.PositionAt(world.Bots.Time);
+        var look = bot.Inventory.EquipmentTypeIds();
+        var random = map.Random;
+
+        if (!lethal)
+        {
+            // Non-lethal PvP knockdown: apply knockdown durability wear, keep equipment, and save.
+            var kdWear = settings.AliveToDead.EquipmentWear;
+            if (kdWear is not null)
+            {
+                foreach (var item in bot.Inventory.Equipment.Items) Wear(item, kdWear, 0.5, random);
+                foreach (var item in bot.Inventory.Bag.Items) Wear(item, kdWear, 0.5, random);
+            }
+            world.Bots.Persistent.RefreshCharacter(bot);
+            world.Saves.SaveNow(bot.Character);
+            return 0;
+        }
+
+        var rule = settings.AliveToDead;
+        var multiplier = settings.DurabilityMultiplier(attackers);
+        var dropped = new List<Item>();
+
+        void Part(Container container, DurabilityLossRule? wear, StackLossRule? stack)
+        {
+            for (var slot = 0; slot < container.Size; slot++)
+            {
+                if (container[slot] is not { } item) continue;
+                if (wear is not null) Wear(item, wear, multiplier, random);
+                if (stack is null) continue;
+                container.Take(slot);
+                var lost = RandomRound(item.Count * stack.For(item.Template.Kind), random);
+                if (lost >= item.Count) continue;
+                item.Count -= lost;
+                dropped.Add(bot.Session.PlayerItem(item));
+            }
+        }
+
+        Part(bot.Inventory.Equipment, rule.EquipmentWear, rule.EquipmentStack);
+        Part(bot.Inventory.Bag, rule.InventoryWear, rule.InventoryStack);
+
+        // Crash-safe save order: persist the emptied bot inventory BEFORE creating the loot bag on the map.
+        world.Bots.Persistent.RefreshCharacter(bot);
+        world.Saves.SaveNow(bot.Character);
+
+        var spot = DeathSpot.At(map, at, bot.Facing);
+        var vanish = world.Clock.Now + TimeSpan.FromSeconds(settings.VanishSeconds);
+        if (dropped.Count > 0)
+        {
+            var container = new Container(Guid.NewGuid(), dropped.Count);
+            for (var i = 0; i < dropped.Count; i++) container.Put(i, dropped[i]);
+            var party = world.Parties.Of(killer.Character.Id);
+            Guid[] looters = party is not null ? [.. party.Members.Select(m => m.Id)] : [killer.Character.Id];
+            var protection = rules.Rule == PvpRule.PvpForced ? settings.ForcedProtectionSeconds : settings.AllowedProtectionSeconds;
+            var bag = new PlayerLootBag(world.ObjectIds.Next(), spot, bot, container, looters, ticks, ticks + SpellCasts.Seconds(protection), look);
+            map.AddObject(bag);
+            map.Timers.At(vanish, () => Combat.RemoveBag(bag, "its time is up"));
+        }
+
+        if (world.Config.PvpDeathSilverDrop && (int)Math.Floor(bot.Character.Silver / 10000.0 * settings.SilverDropFactor) is var silver and > 0)
+        {
+            bot.Character.Silver = Math.Max(0, bot.Character.Silver - silver * 10000L);
+            world.Saves.SaveNow(bot.Character);
+            var pile = new SilverPile(world.ObjectIds.Next(), spot, at, bot.Id, bot.Character.Name, silver, 1, killer.Character.Id, ticks,
+                world.Parties.Of(killer.Character.Id)?.Id ?? 0, SilverPile.FromPlayer);
+            map.AddObject(pile);
+            map.Timers.At(vanish, () => Combat.RemoveSilver(pile, "it decayed"));
+        }
+
+        Log.Info("pvp", $"persistent bot '{bot.Character.Name}' died and dropped {dropped.Count} item(s) like a player");
+        return dropped.Count;
+    }
+
     private static void Drop(Player victim, Player? killer, ItemLossRule rule, int attackers, ClusterPvp rules, long ticks, Vector2 at, int[] look)
     {
         var world = victim.World;

@@ -761,6 +761,17 @@ public static class BotCombat
         else Knockdown.Start(bot, killer.Id, killer.Character.Name, ticks, KnockdownKind.Pvp);
         // StageL corrupted (SPEC §4.5): a beaten invader gives the run's InvaderReward and the PvP goals, no fame, bag or silver.
         if (info.Role == BotRole.Invader) world.Corrupted.InvaderBeaten(bot, killer, attackers, death, crime, ticks);
+        else if (bot.IsPersistentBot)
+        {
+            var killFame = Death.KillFame(bot);
+            var shares = death
+                ? Death.Reward(killer, bot, killFame, attackers, crime, ticks)
+                : Death.KnockdownFame(killer, bot, killFame, attackers, _ => true, out _);
+            var killerFame = shares.FirstOrDefault(s => s.Player == killer).Fame;
+            world.KillHistory.Record(killer, bot, knockdown: !death, killerFame, ticks);
+            Death.DropForPersistentBot(bot, killer, death, Math.Max(1, attackers.Count), ticks);
+            bots.Persistent.OnDefeated(bot, death);
+        }
         else bots.Rewards.Grant(bot, killer, attackers, death, crime, ticks);
         if (info.Role == BotRole.Hellgate) world.Hellgates.BotDefeated(bot); // stageL hellgates: the last of the enemy team wins objective 2
         var seconds = death ? Death.Settings(world).VisibilityAfterDeathSeconds : bots.Options.DownDespawnSeconds;
