@@ -27,6 +27,15 @@ public sealed record PersistentBotRecord(
 public sealed record PersistentBotState(int Seed, bool Suspended);
 
 /// <summary>Summary of what a persistent-bot wipe would remove.</summary>
+public sealed record PersistentBotProgressDelta(
+    Guid CharacterId,
+    long FameDelta,
+    long SilverDelta,
+    long PvpFame,
+    long PveFame,
+    long GatheringFame,
+    long CraftingFame);
+
 public sealed record PersistentBotWipePreview(int BotCount, int GuildMemberships, int Friendships, int FriendRequests, int KillHistoryRows);
 
 /// <summary>Counts actually removed by a persistent-bot wipe.</summary>
@@ -48,6 +57,9 @@ public interface IPersistentBotRepository
 
     /// <summary>Updates metadata rows for one or more persistent bots in one transaction.</summary>
     int UpdatePersistentBots(IReadOnlyList<PersistentBotRecord> records);
+
+    /// <summary>Applies accumulated fame, silver and ranking deltas for online-not-visible persistent bots in one transaction.</summary>
+    void ApplyPersistentBotProgress(IReadOnlyList<PersistentBotProgressDelta> deltas, int week);
 
     /// <summary>Saves both character rows and their persistent-bot metadata in one transaction.</summary>
     int SavePersistentBots(IReadOnlyList<(Character Character, PersistentBotRecord Record)> batch);

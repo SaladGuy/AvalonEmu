@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlbionLocal.Server.Game;
 using Microsoft.Data.Sqlite;
 
@@ -139,6 +140,52 @@ public sealed partial class SqliteCharacterRepository : IPersistentBotRepository
             foreach (var r in records) updated += UpdatePersistentBotRow(r, tx);
             tx.Commit();
             return updated;
+        }
+    }
+
+    public void ApplyPersistentBotProgress(IReadOnlyList<PersistentBotProgressDelta> deltas, int week)
+    {
+        if (deltas.Count == 0) return;
+        lock (_sync)
+        {
+            using var tx = Begin();
+            foreach (var d in deltas)
+            {
+                if (d.FameDelta == 0 && d.SilverDelta == 0) continue;
+                string? goalsJson = null;
+                if (d.FameDelta > 0)
+                {
+                    using var sel = Command("SELECT goals FROM characters WHERE id = $id", tx, ("$id", d.CharacterId.ToString()));
+                    var raw = sel.ExecuteScalar() as string;
+                    var goals = string.IsNullOrEmpty(raw)
+                        ? new GoalLog()
+                        : JsonSerializer.Deserialize<GoalLog>(raw) ?? new GoalLog();
+                    var stats = goals.Ranking ??= new LocalFame { Week = week };
+                    if (stats.Week != week)
+                    {
+                        stats.Last = stats.Week == week - 1 ? stats.This : new long[5];
+                        stats.This = new long[5];
+                        stats.Week = week;
+                    }
+                    stats.This[Systems.LocalRankings.Total] += d.FameDelta;
+                    if (d.PvpFame > 0) { stats.All[Systems.LocalRankings.Pvp] += d.PvpFame; stats.This[Systems.LocalRankings.Pvp] += d.PvpFame; }
+                    if (d.PveFame > 0) { stats.All[Systems.LocalRankings.Pve] += d.PveFame; stats.This[Systems.LocalRankings.Pve] += d.PveFame; }
+                    if (d.GatheringFame > 0) { stats.All[Systems.LocalRankings.Gathering] += d.GatheringFame; stats.This[Systems.LocalRankings.Gathering] += d.GatheringFame; }
+                    if (d.CraftingFame > 0) { stats.All[Systems.LocalRankings.Crafting] += d.CraftingFame; stats.This[Systems.LocalRankings.Crafting] += d.CraftingFame; }
+                    goalsJson = JsonSerializer.Serialize(goals);
+                }
+
+                using var upd = Command(
+                    goalsJson is not null
+                        ? "UPDATE characters SET fame = fame + $fame, silver = silver + $silver, goals = $goals WHERE id = $id"
+                        : "UPDATE characters SET fame = fame + $fame, silver = silver + $silver WHERE id = $id",
+                    tx,
+                    goalsJson is not null
+                        ? [("$id", d.CharacterId.ToString()), ("$fame", d.FameDelta), ("$silver", d.SilverDelta), ("$goals", goalsJson)]
+                        : [("$id", d.CharacterId.ToString()), ("$fame", d.FameDelta), ("$silver", d.SilverDelta)]);
+                upd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
     }
 

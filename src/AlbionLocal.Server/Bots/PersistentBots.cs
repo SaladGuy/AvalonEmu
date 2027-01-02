@@ -44,6 +44,22 @@ public sealed class PersistentBotEntry
     /// <summary>Whether metadata in <see cref="Record"/> changed since the last database write.</summary>
     public bool RecordDirty { get; set; }
 
+    public bool NeedsGearUpgrade { get; set; }
+
+    public long TotalFame { get; set; }
+
+    public long PendingFame { get; set; }
+
+    public long PendingSilver { get; set; }
+
+    public long PendingPvpFame { get; set; }
+
+    public long PendingPveFame { get; set; }
+
+    public long PendingGatheringFame { get; set; }
+
+    public long PendingCraftingFame { get; set; }
+
     public BotKind Kind => (BotKind)Record.Kind;
 }
 
@@ -88,6 +104,10 @@ public sealed class PersistentBots(World world, BotManager bots)
     public bool Configured => Options.Mode == BotMode.Persistent;
 
     public bool Suspended => _suspended;
+
+    private PersistentBotProgression? _progression;
+
+    public PersistentBotProgression Progression => _progression ??= new PersistentBotProgression(world, this);
 
     public int TotalCount => _byId.Count;
 
@@ -495,6 +515,8 @@ public sealed class PersistentBots(World world, BotManager bots)
             StepSchedule(now);
         }
 
+        this.Progression.Update(now);
+
         if (now >= _nextRecordFlush)
         {
             _nextRecordFlush = now + TimeSpan.FromSeconds(Options.PersistentSaveSeconds);
@@ -541,6 +563,7 @@ public sealed class PersistentBots(World world, BotManager bots)
         e.Record = e.Record with { LastLogin = world.GameNow };
         e.RecordDirty = true;
         world.Social.BotOnline(e.Record.CharacterId, e.Name);
+        world.Social.ProcessPendingBotRequests(e.Record.CharacterId);
         world.Guilds.BotOnline(e.Record.CharacterId);
     }
 
@@ -659,6 +682,27 @@ public sealed class PersistentBots(World world, BotManager bots)
         }
 
         character.IsBotAccount = true;
+        // Apply any unflushed background progression deltas directly onto the loaded character.
+        if (entry.PendingFame > 0 || entry.PendingSilver > 0)
+        {
+            character.Fame += entry.PendingFame;
+            character.Silver += entry.PendingSilver;
+            if (entry.PendingPvpFame > 0) world.Standings.Record(character, entry.PendingPvpFame, FameSource.Kill, pvp: true);
+            if (entry.PendingPveFame > 0) world.Standings.Record(character, entry.PendingPveFame, FameSource.Kill, pvp: false);
+            if (entry.PendingGatheringFame > 0) world.Standings.Record(character, entry.PendingGatheringFame, FameSource.Harvest, pvp: false);
+            if (entry.PendingCraftingFame > 0) world.Standings.Record(character, entry.PendingCraftingFame, FameSource.Craft, pvp: false);
+            entry.TotalFame = character.Fame;
+            entry.PendingFame = entry.PendingSilver = entry.PendingPvpFame = entry.PendingPveFame = entry.PendingGatheringFame = entry.PendingCraftingFame = 0;
+            world.Saves.MarkChanged(character);
+        }
+        // Re-equip after lethal death (empty weapon/armor) or upgrade gear after leveling up to a higher tier.
+        var missingGear = character.Equipment[0] is null && character.Equipment[2] is null && character.Equipment[3] is null;
+        if (missingGear || entry.NeedsGearUpgrade)
+        {
+            ReequipCharacter(character, entry.Record);
+            entry.NeedsGearUpgrade = false;
+            world.Saves.MarkChanged(character);
+        }
         character.Cluster = map.Cluster;
         character.PositionX = at.X;
         character.PositionY = at.Y;
@@ -762,6 +806,13 @@ public sealed class PersistentBots(World world, BotManager bots)
         e.InTransit = true;
     }
 
+    public void OnCompanionMoved(Player bot, string cluster)
+    {
+        if (!bot.IsPersistentBot || !_byId.TryGetValue(bot.Character.Id, out var e)) return;
+        e.LastCluster = cluster;
+        e.LastShownTicks = world.GameNow;
+    }
+
     public void OnTravelArrive(Player bot, string cluster)
     {
         if (!bot.IsPersistentBot || !_byId.TryGetValue(bot.Character.Id, out var e)) return;
@@ -838,13 +889,77 @@ public sealed class PersistentBots(World world, BotManager bots)
         return saved;
     }
 
+    /// <summary>Records a persistent bot's death or knockdown and sets a respawn cooldown on lethal death.</summary>
+    public void OnDefeated(Player bot, bool lethal)
+    {
+        if (!bot.IsPersistentBot || !_byId.TryGetValue(bot.Character.Id, out var e)) return;
+        if (lethal)
+        {
+            var respawnTicks = world.GameNow + TimeSpan.FromSeconds(60).Ticks;
+            e.Record = e.Record with { Deaths = e.Record.Deaths + 1, RespawnAt = respawnTicks };
+        }
+        else
+        {
+            e.Record = e.Record with { Knockdowns = e.Record.Knockdowns + 1 };
+        }
+        e.RecordDirty = true;
+    }
+
+    /// <summary>Records a persistent bot killing a human player.</summary>
+    public void OnPlayerKill(Player bot, bool knockdown)
+    {
+        if (!bot.IsPersistentBot || !_byId.TryGetValue(bot.Character.Id, out var e)) return;
+        if (!knockdown)
+        {
+            e.Record = e.Record with { PlayerKills = e.Record.PlayerKills + 1 };
+            e.RecordDirty = true;
+        }
+    }
+
+    private void ReequipCharacter(Character c, PersistentBotRecord rec)
+    {
+        var tier = Math.Clamp(rec.Tier, 1, 8);
+        var role = RoleOf((BotKind)rec.Kind);
+        var rng = new Random(rec.GearSeed ^ (tier * 397));
+        var kit = bots.Factory.Gear(role, tier, rng, rec.Resource, null, (PatrolPart)rec.PatrolPart);
+        var session = WorldSession.ForBot(world);
+        var inv = new Inventory(c.EquipmentContainer, c.InventoryContainer);
+        foreach (var item in kit)
+        {
+            var slotIndex = Array.IndexOf(Inventory.SlotNames, item.Slot);
+            if (slotIndex >= 0) inv.Equipment.Put(slotIndex, session.NewBotItem(item, quality: 1));
+        }
+        if (role == BotRole.Gatherer && bots.Factory.GathererWeapon(tier, rng) is { } weapon && inv.Bag.FreeSlot() is var free and >= 0)
+            inv.Bag.Put(free, session.NewBotItem(weapon, quality: 1));
+        inv.SaveTo(c, id => world.Spells?.Name(id));
+        // Deduct a modest regear silver cost down to 0 (never blocks respawning).
+        var regearCost = tier * 500L * 10_000L;
+        c.Silver = Math.Max(0, c.Silver - Math.Min(c.Silver, regearCost));
+    }
+
     private void FlushDirtyRecords()
     {
         if (Repo is not { } repo) return;
         var dirty = _byId.Values.Where(e => e.RecordDirty).ToList();
-        if (dirty.Count == 0) return;
-        repo.UpdatePersistentBots([.. dirty.Select(e => e.Record)]);
-        foreach (var e in dirty) e.RecordDirty = false;
+        if (dirty.Count > 0)
+        {
+            repo.UpdatePersistentBots([.. dirty.Select(e => e.Record)]);
+            foreach (var e in dirty) e.RecordDirty = false;
+        }
+
+        var deltas = new List<PersistentBotProgressDelta>();
+        foreach (var e in _byId.Values)
+        {
+            if (e.Visible is not null || (e.PendingFame == 0 && e.PendingSilver == 0)) continue;
+            deltas.Add(new PersistentBotProgressDelta(e.Record.CharacterId, e.PendingFame, e.PendingSilver,
+                e.PendingPvpFame, e.PendingPveFame, e.PendingGatheringFame, e.PendingCraftingFame));
+            e.PendingFame = e.PendingSilver = e.PendingPvpFame = e.PendingPveFame = e.PendingGatheringFame = e.PendingCraftingFame = 0;
+        }
+        if (deltas.Count > 0)
+        {
+            var week = FactionCampaign.Week(new DateTime(world.GameNow, DateTimeKind.Utc));
+            repo.ApplyPersistentBotProgress(deltas, week);
+        }
     }
 
     // ---- wipe, create, reset and status ----

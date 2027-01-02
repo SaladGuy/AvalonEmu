@@ -111,6 +111,9 @@ public interface ICharacterRepository : IDisposable
     /// <summary>All characters of all accounts in creation order.</summary>
     IReadOnlyList<Character> List();
 
+    /// <summary>Lightweight ranking projection (id, name, fame, look, goals) without loading inventories or banks.</summary>
+    IReadOnlyList<Character> RankingCharacters() => List();
+
     /// <summary>
     /// The faction fields of all characters in creation order (the internal API's faction pages): what <see cref="List()"/> gives
     /// for them, without reading the rest of every character (its JSON columns and its items).

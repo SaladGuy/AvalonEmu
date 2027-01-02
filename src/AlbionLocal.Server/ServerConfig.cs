@@ -2961,6 +2961,9 @@ public sealed record BotOptions
     /// <summary>Bots:Persistent:MaxOnline (0, 0-8000): optional cap on concurrently scheduled online persistent bots (0 = unlimited).</summary>
     public int PersistentMaxOnline { get; init; }
 
+    /// <summary>Multiplier on persistent bot background progression fame (Bots:Persistent:Progression:FameFactor).</summary>
+    public double PersistentProgressionFameFactor { get; init; } = 0.5;
+
     /// <summary>
     /// Bots:Schedule:Hours (24 × 1.0) or Bots:Schedule:Points ({ hour: factor }, linear between the points, wrapping at midnight): the factor
     /// (0-3) on every map's population counts by the hour of the server's local time (UTC + Bots:Schedule:UtcOffsetHours), linear between two

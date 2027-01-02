@@ -974,6 +974,32 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         }
     }
 
+    public IReadOnlyList<Character> RankingCharacters()
+    {
+        lock (_sync)
+        {
+            var list = new List<Character>();
+            using var cmd = Command("SELECT id, name, fame, template, avatar_ring, faction, appearance, goals FROM characters", null);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var goalsRaw = r.IsDBNull(7) ? null : r.GetString(7);
+                list.Add(new Character
+                {
+                    Id = Guid.Parse(r.GetString(0)),
+                    Name = r.GetString(1),
+                    Fame = r.GetInt64(2),
+                    Template = r.GetInt32(3),
+                    AvatarRing = r.GetInt32(4),
+                    Faction = (byte)r.GetInt32(5),
+                    Appearance = (byte)r.GetInt32(6),
+                    Goals = string.IsNullOrEmpty(goalsRaw) ? null : JsonSerializer.Deserialize<GoalLog>(goalsRaw),
+                });
+            }
+            return list;
+        }
+    }
+
     public IReadOnlyList<Character> List()
     {
         lock (_sync) return Query($"SELECT {CharacterSelectColumns}, c.account, a.is_bot FROM characters c JOIN accounts a ON a.id = c.account ORDER BY c.rowid");

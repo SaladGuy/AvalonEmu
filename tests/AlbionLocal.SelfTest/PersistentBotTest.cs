@@ -34,6 +34,11 @@ public static class PersistentBotTest
         ("persistent bots: online/offline presence transitions for Social and Guilds, plus combat grace", PresenceAndGrace),
         ("persistent bots: bot wipe preview/confirm with backup and suspension, bot create, bot reset and bot status", AdminCommandsAndWipe),
         ("persistent bots: simulated mode leaves dormant persistent bot rows untouched", SimulatedModeCompatibility),
+        ("persistent bots: guild invites auto-accepted with no per-guild limit and bot fame feeds guild", GuildInvitesAndFame),
+        ("persistent bots: friend requests auto-accepted online and on next login when offline", FriendRequestsOnlineAndOffline),
+        ("persistent bots: whispers delivered to online non-visible bots and refused for offline bots", WhispersOnlineAndOffline),
+        ("persistent bots: lethal death drops real gear crash-safely, records KillHistory, and re-equips on respawn", DeathDropAndRespawnReequip),
+        ("persistent bots: progression levels bots from low tier, upgrades gear, and counts on leaderboards", ProgressionLevelingAndLeaderboards),
     ];
 
     private static void Check(bool cond, string what) => AlbionTests.Check(cond, what);
@@ -479,6 +484,196 @@ public static class PersistentBotTest
         }
 
         try { Directory.Delete(dir, true); } catch (IOException) { }
+    }
+
+
+    private static void GuildInvitesAndFame()
+    {
+        using var f = new BotTest.Field(PersistentOptions(count: 10, scheduleEnabled: false), BotTest.NoPopulation);
+        f.World.Bots.Persistent.EnsureSeeded();
+        var nav = f.Nav();
+        var (_, _, founder) = f.Join("GuildLeader", nav.Exits[0].Arrival);
+        founder.Character.Silver = 500_000 * 10_000L;
+
+        Guild guild;
+        lock (f.World.Sync)
+        {
+            var createRc = f.World.Guilds.Create(founder, "BotFriendlyGuild", new GuildLogo(0, 0, 0, 0, 0, 1f, 0f), null, out _);
+            guild = f.World.Guilds.Of(founder.Character.Id)!;
+            Check(createRc == 0 && guild is not null, $"guild created (rc={createRc})");
+
+            // Invite 3 online-not-visible persistent bots (no per-guild cap).
+            var bots = f.World.Bots.Persistent.All.Take(3).ToList();
+            foreach (var b in bots)
+            {
+                var rc = f.World.Guilds.Invite(founder, b.Name, out _, out _);
+                Check(rc == 0, $"guild invite to persistent bot '{b.Name}' succeeded (rc={rc})");
+            }
+        }
+
+        // Advance past ReplyDelay() so all 3 auto-accept.
+        f.Run(10);
+        lock (f.World.Sync)
+        {
+            var bots = f.World.Bots.Persistent.All.Take(3).ToList();
+            foreach (var b in bots)
+                Check(f.World.Guilds.Of(b.Record.CharacterId)?.Id == guild.Id,
+                    $"persistent bot '{b.Name}' auto-accepted guild invite");
+            Check(guild.Members.Count == 4, $"guild has founder + 3 bots (got {guild.Members.Count})");
+
+            // Award progression fame to one guild bot and verify guild XP / member fame log increases.
+            f.World.Bots.Persistent.Progression.AwardProgress(bots[0], 10_000 * 10_000L, 0, FameSource.Kill, pvp: false);
+            Check(guild.Progress.Logs.ContainsKey(bots[0].Record.CharacterId) && guild.Progress.Logs[bots[0].Record.CharacterId].All[GuildMemberLog.PveFame] >= 10_000 * 10_000L,
+                "persistent bot fame contributed to guild progress/logs");
+        }
+    }
+
+    private static void FriendRequestsOnlineAndOffline()
+    {
+        using var f = new BotTest.Field(PersistentOptions(count: 10, scheduleEnabled: true), BotTest.NoPopulation);
+        f.World.Bots.Persistent.EnsureSeeded();
+        var nav = f.Nav();
+        var (_, _, human) = f.Join("FriendlyHuman", nav.Exits[0].Arrival);
+
+        // Pick one currently online bot and one currently offline bot.
+        var baseUtc = new DateTime(2027, 1, 15, 19, 0, 0, DateTimeKind.Utc);
+        void JumpTo(DateTime targetUtc) => f.TimeShift = targetUtc.Ticks - (f.World.GameNow - f.TimeShift);
+        JumpTo(baseUtc);
+        f.Run(11);
+
+        var onlineBot = f.World.Bots.Persistent.All.First(e => e.LogicalOnline);
+        var offlineBot = f.World.Bots.Persistent.All.First(e => !e.LogicalOnline);
+
+        lock (f.World.Sync)
+        {
+            var r1 = f.World.Social.Invite(human, onlineBot.Name);
+            Check(r1.ReturnCode == 0, $"friend invite to online bot succeeded (rc={r1.ReturnCode})");
+            var r2 = f.World.Social.Invite(human, offlineBot.Name);
+            Check(r2.ReturnCode == 0, $"friend invite to offline bot stored (rc={r2.ReturnCode})");
+        }
+
+        // Advance past ReplyDelay(): online bot accepts immediately; offline bot stays pending.
+        f.Run(10);
+        lock (f.World.Sync)
+        {
+            Check(f.World.Social.FriendsOf(human.Character.Id).Contains(onlineBot.Record.CharacterId),
+                "online persistent bot auto-accepted friend request");
+            Check(!f.World.Social.FriendsOf(human.Character.Id).Contains(offlineBot.Record.CharacterId),
+                "offline persistent bot kept friend request pending until login");
+        }
+
+        // Find an hour when offlineBot is scheduled online, jump there, and advance past schedule + reply delay.
+        DateTime? loginUtc = null;
+        for (var h = 1; h <= 24; h++)
+        {
+            var t = baseUtc.AddHours(h);
+            if (f.World.Bots.Persistent.ShouldBeOnlineAt(offlineBot.Record.RosterIndex, t)) { loginUtc = t; break; }
+        }
+        Check(loginUtc is not null, "found scheduled online hour for offline bot");
+        JumpTo(loginUtc!.Value);
+        f.Run(20);
+        lock (f.World.Sync)
+        {
+            Check(f.World.Social.FriendsOf(human.Character.Id).Contains(offlineBot.Record.CharacterId),
+                "offline persistent bot auto-accepted stored friend request upon coming online");
+        }
+    }
+
+    private static void WhispersOnlineAndOffline()
+    {
+        using var f = new BotTest.Field(PersistentOptions(count: 10, scheduleEnabled: true), BotTest.NoPopulation);
+        f.World.Bots.Persistent.EnsureSeeded();
+        var nav = f.Nav();
+        var (_, _, human) = f.Join("WhisperHuman", nav.Exits[0].Arrival);
+
+        var baseUtc = new DateTime(2027, 1, 15, 19, 0, 0, DateTimeKind.Utc);
+        f.TimeShift = baseUtc.Ticks - (f.World.GameNow - f.TimeShift);
+        f.Run(11);
+
+        var onlineBot = f.World.Bots.Persistent.All.First(e => e.LogicalOnline && e.Visible is null);
+        var offlineBot = f.World.Bots.Persistent.All.First(e => !e.LogicalOnline);
+
+        lock (f.World.Sync)
+        {
+            var rcOn = f.World.Chat.Whisper(human.Character.Id, human.Character.Name, AccountLevel.Player, onlineBot.Name, "hey there!");
+            Check(rcOn == 0, $"whisper to online non-visible persistent bot returned RC 0 (got {rcOn})");
+
+            var rcOff = f.World.Chat.Whisper(human.Character.Id, human.Character.Name, AccountLevel.Player, offlineBot.Name, "are you there?");
+            Check(rcOff == ChatHub.PlayerNotOnline, $"whisper to offline persistent bot returned PlayerNotOnline 7720 (got {rcOff})");
+        }
+    }
+
+    private static void DeathDropAndRespawnReequip()
+    {
+        var lethalRules = new ClusterPvp(PvpRule.PvpForced, PlayersAreLethal: true);
+        using var f = new BotTest.Field(PersistentOptions(count: 15, scheduleEnabled: false), BotTest.NoPopulation, rules: lethalRules);
+        f.World.Bots.Persistent.EnsureSeeded();
+        var nav = f.Nav();
+        var (_, _, killer) = f.Join("RedKiller", nav.Exits[0].Arrival, flag: Pvp.Red);
+
+        PersistentBotEntry entry;
+        Player bot;
+        lock (f.World.Sync)
+        {
+            entry = f.World.Bots.Persistent.All.First(e => e.Kind == BotKind.City);
+            bot = f.World.Bots.Persistent.SpawnPersistent(entry, f.Map, BotRole.City, nav.Exits[0].Arrival + new Vector2(2, 0), 0f, null, null, null, null, default(PatrolPart))!;
+            Check(bot.Inventory.Equipment.Items.Any(), "persistent bot starts with equipped gear");
+
+            // Defeat the persistent bot in a lethal zone.
+            BotCombat.Defeated(f.World.Bots, bot, killer, crime: false, f.World.GameNow);
+
+            // Crash-safe check: DB character immediately has empty equipment after lethal drop.
+            var saved = f.Characters.Find(entry.Record.CharacterId)!;
+            Check(saved.Equipment.All(e => e is null), "lethal death crash-safely persisted emptied bot equipment to SQLite");
+            Check(f.Map.Objects.Values.OfType<PlayerLootBag>().Any(), "defeated persistent bot dropped a PlayerLootBag");
+            Check(entry.Record.Deaths == 1 && entry.Record.RespawnAt > f.World.GameNow,
+                $"bot death count={entry.Record.Deaths} and respawn cooldown set");
+
+            // Cleanly despawn defeated corpse and expire respawn cooldown.
+            f.World.Bots.Despawn(bot, "test death cleanup", BotRefill.Now);
+            entry.Record = entry.Record with { RespawnAt = 0 };
+
+            // Respawn bot: it must re-equip gear from its saved tier so it is not naked.
+            var respawned = f.World.Bots.Persistent.SpawnPersistent(entry, f.Map, BotRole.City, nav.Exits[0].Arrival + new Vector2(3, 0), 0f, null, null, null, null, default(PatrolPart))!;
+            Check(respawned.Inventory.Equipment.Items.Count() >= 3,
+                $"respawned persistent bot re-equipped gear from saved tier (count={respawned.Inventory.Equipment.Items.Count()})");
+        }
+    }
+
+    private static void ProgressionLevelingAndLeaderboards()
+    {
+        using var f = new BotTest.Field(PersistentOptions(count: 10, scheduleEnabled: false), BotTest.NoPopulation,
+            config: c => c with { LocalEconomy = true });
+        f.World.Bots.Persistent.EnsureSeeded();
+        var nav = f.Nav();
+        var (_, _, viewer) = f.Join("RankViewer", nav.Exits[0].Arrival);
+
+        lock (f.World.Sync)
+        {
+            var entry = f.World.Bots.Persistent.All.First();
+            var startTier = entry.Record.Tier;
+            Check(startTier <= 2, $"bot starts at low tier T{startTier}");
+
+            // Simulate 1 minute of progression -> bot earns fame & silver.
+            f.World.Bots.Persistent.Progression.SimulateMinute();
+            Check(entry.TotalFame > 0 && entry.PendingFame > 0, "online bot earned progression fame");
+
+            // Award enough fame to cross T3 threshold (5,000 displayed fame).
+            f.World.Bots.Persistent.Progression.AwardProgress(entry, 6_000L * 10_000, 10_000L * 10_000, FameSource.Kill, pvp: false);
+            Check(entry.Record.Tier == 3 && entry.NeedsGearUpgrade,
+                $"bot leveled up to T{entry.Record.Tier} and flagged for gear upgrade");
+
+            // Leaderboard includes the persistent bot immediately with its earned fame.
+            var rows = f.World.Standings.Rows(viewer, kind: LocalRankings.Total, frame: 0, entity: 0);
+            var botRow = rows.FirstOrDefault(r => r.Id == entry.Record.CharacterId);
+            Check(botRow is not null && botRow.Score >= 6_000L * 10_000,
+                $"persistent bot appears on Total fame leaderboard (score={botRow?.Score ?? 0})");
+
+            // Spawning the leveled-up bot upgrades its equipped gear to T3.
+            var bot = f.World.Bots.Persistent.SpawnPersistent(entry, f.Map, BotRole.City, nav.Exits[0].Arrival + new Vector2(2, 0), 0f, null, null, null, null, default(PatrolPart))!;
+            Check(bot.Inventory.Equipment.Items.Any(i => i.Template.Tier >= 3),
+                $"leveled-up bot spawned with upgraded T3+ gear: {string.Join(", ", bot.Inventory.Equipment.Items.Select(i => i.Template.Name))}");
+        }
     }
 
     /// <summary>
