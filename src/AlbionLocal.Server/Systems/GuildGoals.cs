@@ -115,7 +115,7 @@ public sealed class GuildGoals(World world)
     private DateTime UtcNow => new(world.GameNow, DateTimeKind.Utc);
 
     /// <summary>The guild season now: the client's while one runs, else the local one (<see cref="GvgSeasonData.Current"/>).</summary>
-    public GvgSeason Season => Data.Current(UtcNow, S.LocalSeasonDays);
+    public GvgSeason Season => Data.Current(UtcNow, S.LocalSeasonDays, world.Config.SeasonRollover);
 
     private Guild? GuildOf(Player p) => Enabled ? world.Guilds.Of(p.Character.Id) : null;
 

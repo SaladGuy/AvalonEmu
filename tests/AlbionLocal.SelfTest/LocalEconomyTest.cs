@@ -91,12 +91,12 @@ public static partial class MarketTradersTest
         c.Gold=240*U;c.Silver=30433*U;
         long ask=t.W.Exchange.Rate(true), bid=t.W.Exchange.Rate(false);
         var price=Wire<GoldMarketGetBuyOfferResponse>(t.Call(new GoldMarketGetBuyOfferRequest { pk=2*U }));
-        Check(price.a5v==ask*2 && price.a5w==ask*2 && bid<ask && bid>0,"two gold quote puts silver in both Param(0) and Param(1)");
+        Check(price.a5v==ask*2 && price.a5w==ask && bid<ask && bid>0,"two gold quote puts total silver in Param(0) and unit price in Param(1)");
         // The client echoes Param(0) (total silver) back as o9 in BuyGold.
         var bought=Wire<GoldMarketBuyGoldResponse>(t.Call(new GoldMarketBuyGoldRequest {o8=2*U,o9=price.a5v}));
         Check(bought.a5d==2*U && bought.a5f==ask*2 && c.Silver==30433*U-ask*2 && c.Gold==242*U,"debited exactly once");
         var sell=Wire<GoldMarketGetSellOfferResponse>(t.Call(new GoldMarketGetSellOfferRequest{pm=2*U}));
-        Check(sell.a6c==bid*2 && sell.a6d==bid*2,"sell offer puts total silver in Param(0) and Param(1)");
+        Check(sell.a6c==bid*2 && sell.a6d==bid,"sell offer puts total silver in Param(0) and unit price in Param(1)");
         // A later 1-gold refresh replaces the stamp; the echoed 2-gold total still matches the live quote.
         t.Call(new GoldMarketGetSellOfferRequest{pm=U});
         Check(t.Call(new GoldMarketSellGoldRequest{po=2*U,pp=sell.a6c}).ReturnCode==0 && c.Gold==240*U,"sell using Param(0) after refresh");
@@ -105,13 +105,19 @@ public static partial class MarketTradersTest
         t.W.Saves.Flush();
         var copy=t.Repo.Find(c.Id)!;
         Check(copy.Gold==c.Gold && copy.Silver==c.Silver,"saved");
-        // Silver-input quotes (both buy and sell) and execution from silver-box quotes.
+        // Silver-input quotes return (gold, unitPrice); client computes silver = gold * unitPrice and re-querying stabilizes.
         var budget=Wire<GoldMarketGetBuyOfferFromSilverResponse>(t.Call(new GoldMarketGetBuyOfferFromSilverRequest{pl=ask*3+100}));
-        Check(budget.a5t==3*U && budget.a5u==ask*3,"budget rounds down");
-        Check(t.Call(new GoldMarketBuyGoldRequest{o8=budget.a5t,o9=budget.a5u}).ReturnCode==0 && c.Gold==243*U,"buy from silver quote");
-        var proceeds=Wire<GoldMarketGetSellOfferFromSilverResponse>(t.Call(new GoldMarketGetSellOfferFromSilverRequest{pn=bid+100}));
-        Check(proceeds.a6a==2*U && proceeds.a6b==2*bid,"proceeds round up");
-        Check(t.Call(new GoldMarketSellGoldRequest{po=proceeds.a6a,pp=proceeds.a6b}).ReturnCode==0 && c.Gold==241*U,"sell from silver quote");
+        Check(budget.a5t==3*U && budget.a5u==ask,"budget rounds down and returns unit price");
+        long budgetSilver=budget.a5t/U*budget.a5u;
+        var budgetRequery=Wire<GoldMarketGetBuyOfferFromSilverResponse>(t.Call(new GoldMarketGetBuyOfferFromSilverRequest{pl=budgetSilver}));
+        Check(budgetRequery.a5t==3*U && budgetRequery.a5u==ask,"buy silver-box Enter re-query is a fixed point");
+        Check(t.Call(new GoldMarketBuyGoldRequest{o8=budgetRequery.a5t,o9=budgetSilver}).ReturnCode==0 && c.Gold==243*U,"buy from silver quote");
+        var proceeds=Wire<GoldMarketGetSellOfferFromSilverResponse>(t.Call(new GoldMarketGetSellOfferFromSilverRequest{pn=bid*8+100}));
+        Check(proceeds.a6a==9*U && proceeds.a6b==bid,"proceeds round up and return unit price");
+        long proceedsSilver=proceeds.a6a/U*proceeds.a6b;
+        var proceedsRequery=Wire<GoldMarketGetSellOfferFromSilverResponse>(t.Call(new GoldMarketGetSellOfferFromSilverRequest{pn=proceedsSilver}));
+        Check(proceedsRequery.a6a==9*U && proceedsRequery.a6b==bid,"sell silver-box Enter re-query is a fixed point");
+        Check(t.Call(new GoldMarketSellGoldRequest{po=proceedsRequery.a6a,pp=proceedsSilver}).ReturnCode==0 && c.Gold==234*U,"sell from silver quote");
         var graph=Wire<GoldMarketGetAverageInfoResponse>(t.Call(new GoldMarketGetAverageInfoRequest {pj=0}));
         Check(graph.a5r is {Length:24} && graph.a5s is {Length:24} && graph.a5s.SequenceEqual(graph.a5s.Order()) && graph.a5r.All(x=>x>0),"graph");
     }
@@ -140,17 +146,37 @@ public static partial class MarketTradersTest
         using var t=Market();
         var c=t.P.Character;
         c.Gold=3*U;
+        long startSilver=c.Silver;
         long ask=t.W.Exchange.Rate(true);
-        var bid=new GoldMarketCreateBuyOrderRequest{pc=U,pd=ask-20*U};
+        long bidLimit=ask-20*U;
+        var bid=new GoldMarketCreateBuyOrderRequest{pc=U,pd=bidLimit};
         Check(t.Call(bid).ReturnCode==0 && t.Call(bid).ReturnCode!=0 && c.Goals?.BuyGold!=null,"one per side");
+        Check(c.Silver==startSilver-bidLimit && c.Goals!.BuyGold!.Reserved==bidLimit,"buy order reserves silver");
         t.W.Saves.Flush();
         Check(t.Repo.Find(c.Id)?.Goals?.BuyGold==c.Goals?.BuyGold && t.Call(new GoldMarketCancelOrderRequest{pb=true}).ReturnCode==0 && c.Goals?.BuyGold==null,"saved and canceled");
+        Check(c.Silver==startSilver,"cancel refunds reserved silver");
         Check(t.Call(new GoldMarketCreateSellOrderRequest{pg=U,ph=ask*2}).ReturnCode==0,"sell order");
+        Check(c.Gold==2*U && c.Goals!.SellGold!.Reserved==U,"sell order reserves gold");
         t.EconomyTime=t.EconomyTime.AddDays(2);
         t.W.Exchange.Settle(t.P);
-        Check(c.Goals?.SellGold==null && c.Gold==3*U,"expired without debit");
+        Check(c.Goals?.SellGold==null && c.Gold==3*U,"expired sell order refunds reserved gold");
+        // Verify a resting buy order still fills even if the player spends all remaining unreserved silver,
+        // and refunds any price improvement when the market moves below the limit.
+        long highAsk=t.W.Exchange.Rate(true);
+        long highLimit=highAsk-1*U;
+        Check(t.W.Exchange.Place(t.P,true,U,highLimit,out _),"resting buy order placed");
+        c.Silver=0;
+        for (int step=0; step<336 && t.W.Exchange.Rate(true)>highLimit; step++)
+            t.EconomyTime=t.EconomyTime.AddMinutes(30);
+        if (c.Goals?.BuyGold is {} pending && t.EconomyTime.Ticks>=pending.Until)
+            c.Goals.BuyGold = pending with { Until = t.EconomyTime.Ticks + TimeSpan.TicksPerHour };
+        long fillAsk=t.W.Exchange.Rate(true);
+        Check(fillAsk<=highLimit,"found lower ask on price curve");
+        t.W.Exchange.Settle(t.P);
+        Check(c.Goals?.BuyGold==null && c.Gold==4*U && c.Silver==highLimit-fillAsk,"reserved buy order fills despite zero free silver and refunds price improvement");
+        c.Silver=startSilver;
         var rate=t.W.Exchange.Rate(true);
-        Check(t.W.Exchange.Place(t.P,true,U,rate,out _) && c.Gold==4*U,"marketable bid");
+        Check(t.W.Exchange.Place(t.P,true,U,rate,out _) && c.Gold==5*U,"marketable bid");
     }
     static void Ranks()
     {
@@ -187,7 +213,14 @@ public static partial class MarketTradersTest
         Check(menu.dx5!.Length>1 && menu.dx7!.Length==menu.dx5.Length,"categories");
         var category=Wire<GetShopTilesForCategoryResponse>(t.Call(new GetShopTilesForCategoryRequest{o0=1}));
         var tile=Wire<ShopTileUpdateEvent>(Event(t,EventCodes.ShopTileUpdate));
-        Check(category.a4l is [1] && tile.dw3==1 && tile.dxd is [Sword] && tile.dxe is [1],"only installed offers");
+        Check(category.a4l is [1] && tile.dw3==1 && tile.dw6==1 && tile.dxk==0 && tile.dxd is [Sword] && tile.dxe is [1] && tile.dxb!.EndsWith("/shop/img/1.png") && tile.dxc==tile.dxb,"only installed offers with full-column layout and image url");
+        Check(tile.dxv is [] && tile.dxw is [] && tile.dxu=="" && tile.dxs!.EndsWith("/shop?offer=1"),"tile keeps the checkout option lists empty and links to its own offer");
+        t.Peer.Events.Clear();
+        t.Call(new GetShopTilesForCategoryRequest{o0=0});
+        var featuredTiles=t.Peer.Events.Where(e=>Convert.ToInt32(e.Parameters[ReservedKeys.EventCode])==(int)EventCodes.ShopTileUpdate)
+            .Select(e=>Wire<ShopTileUpdateEvent>(e)).ToArray();
+        Check(featuredTiles.Length>1 && featuredTiles.Select(x=>x.dw3).Distinct().Count()==featuredTiles.Length
+            && featuredTiles.All(x=>x.dxs!.EndsWith($"/shop?offer={x.dw3}") && x.dw7==LocalStore.Find(t.W,x.dw3)!.Title),"each tile links to its own offer");
         Check(!LocalStore.Buy(t.P,1,out _) && t.P.Inventory.Bag.Count==3,"no free purchase");
         c.Gold=240*U;
         Check(!LocalStore.Buy(t.P,999,out _) && LocalStore.Buy(t.P,1,out _) && c.Gold==234*U && t.P.Inventory.Bag[3]!.Quality==3,"one correct delivery and charge");
@@ -255,7 +288,19 @@ public static partial class MarketTradersTest
             using var resp=Drive(http.GetAsync(path));
             return resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         }
-        Check(Catalog("/shop").Contains(".shop buy 1") && c.Gold==240*U,"read only");
+        Check(Catalog("/shop").Contains(".shop buy 1") && Catalog("/shop").Contains("/shop/img/1.png") && c.Gold==240*U,"read only");
+        using (var imgResp=Drive(http.GetAsync("/shop/img/1.png")))
+        {
+            var bytes=imgResp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            Check(imgResp.IsSuccessStatusCode && imgResp.Content.Headers.ContentType?.MediaType=="image/png" && bytes.Length>100 && bytes[0]==0x89 && bytes[1]==0x50 && bytes[2]==0x4E && bytes[3]==0x47,"shop card png served");
+        }
+        using (var shopResp=Drive(http.GetAsync("/shop")))
+            Check(shopResp.Headers.TryGetValues("Content-Security-Policy",out var csp) && csp.Any(v=>v.Contains("img-src 'self'")),"shop page CSP allows its own images");
+        var offerPage=Catalog("/shop?offer=1");
+        Check(offerPage.Contains("id='selected'") && offerPage.Contains("Vanguard sword") && !offerPage.Contains("shop/confirm") && c.Gold==240*U,"offer link opens on that offer without buying");
+        Check(!Catalog("/shop?offer=99999").Contains("id='selected'"),"unknown offer link shows the plain catalog");
+        using (var missingImg=Drive(http.GetAsync("/shop/img/99999.png")))
+            Check(missingImg.StatusCode==HttpStatusCode.NotFound,"unknown shop image returns 404");
         var url=Wire<GetShopPurchaseUrlResponse>(t.Call(new GetShopPurchaseUrlRequest{oy=1})).a4j!;
         var uri=new Uri(url);
         Check(uri.Host=="127.0.0.1" && Catalog(uri.PathAndQuery).Contains("Confirm for 6 gold") && c.Gold==240*U,"loopback checkout");

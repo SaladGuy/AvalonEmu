@@ -97,6 +97,9 @@ public sealed class ArenaMatch
     public Dictionary<Guid, DungeonReturn> Back { get; } = [];
 
     public HashSet<Guid> Accepted { get; } = [];
+
+    /// <summary>The Ready channels under way (EnteringArenaStart): when each ends, and where and at what health the player started it.</summary>
+    public Dictionary<Guid, (TimeSpan Due, Vector2 From, float Health)> Entering { get; } = [];
     public HashSet<Guid> Arriving { get; } = [];
 
     /// <summary>The players who left during the match (ArenaLeave, .arena leave, gone too long): they lose with their team.</summary>
@@ -416,6 +419,53 @@ public sealed partial class Arenas(World world)
     private bool BotsAvailable => Options.Bots && world.Bots.ArenaBots;
 
     private string Describe(ArenaMatch m, int team) => string.Join(", ", m.TeamOf(team).Select(id => m.Names[id])) is { Length: > 0 } names ? names : "bots";
+
+    /// <summary>
+    /// The Ready channel of the ready popup (EnteringArenaStart, op 287): the client channels like the expedition's Join and waits for the
+    /// server to end it. A player in a ready check who has not accepted starts it (EnteringArenaStart 268 to those in view); it ends after
+    /// <see cref="EnteringSeconds"/> with the accept. False when there is no ready check to accept.
+    /// </summary>
+    public bool StartEntering(Player p)
+    {
+        var id = p.Character.Id;
+        if (MatchOf(id) is not { State: ArenaState.ReadyCheck } m || m.Accepted.Contains(id)) return false;
+        if (m.Entering.ContainsKey(id)) return true;
+        m.Entering[id] = (world.Now + TimeSpan.FromSeconds(EnteringSeconds), p.PositionAt(DateTime.UtcNow), p.Health.At(world.GameNow));
+        p.SendToObservers(new EnteringArenaStartEvent { ddn = p.Id });
+        Log.Info("arena", $"'{p.Character.Name}' starts the Ready channel for {m}");
+        return true;
+    }
+
+    /// <summary>The Ready channel's length: 10 s, as the expedition's Join channel (gamedata enteringduration), which it mirrors.</summary>
+    public const double EnteringSeconds = 10;
+
+    /// <summary>EnteringArenaCancel (op 288), or the channel broken: the player's Ready channel ends (EnteringArenaCancel 269 {1: false}); the ready check stays open.</summary>
+    public void CancelEntering(Player p, string why)
+    {
+        if (MatchOf(p.Character.Id) is not { } m || !m.Entering.Remove(p.Character.Id)) return;
+        p.SendAround(new EnteringArenaCancelEvent { ddn = p.Id, b5h = false });
+        Log.Info("arena", $"'{p.Character.Name}' Ready channel cancelled ({why})");
+    }
+
+    /// <summary>The Ready channels of <paramref name="m"/>: broken by a move, damage or a knockdown; done after <see cref="EnteringSeconds"/>, which accepts.</summary>
+    private void UpdateEntering(ArenaMatch m)
+    {
+        foreach (var (id, c) in m.Entering.ToList())
+        {
+            var p = Online(id);
+            if (p is null) { m.Entering.Remove(id); continue; }
+            if (p.Combat.Down is not null) CancelEntering(p, "knocked down");
+            else if (p.Health.At(world.GameNow) < c.Health - 0.5f) CancelEntering(p, "damaged");
+            else if (Vector2.Distance(p.PositionAt(DateTime.UtcNow), c.From) > 1f) CancelEntering(p, "moved");
+            else if (world.Now >= c.Due)
+            {
+                m.Entering.Remove(id);
+                p.SendAround(new EnteringArenaCancelEvent { ddn = p.Id, b5h = true });
+                Log.Info("arena", $"'{p.Character.Name}' finished the Ready channel for {m}");
+                Accept(p);
+            }
+        }
+    }
 
     /// <summary>JoinArenaMatch (op 285) or .arena accept: <paramref name="p"/> accepts its ready check (8 to it, 2 with the count to all). False without one.</summary>
     public bool Accept(Player p)
@@ -895,9 +945,11 @@ public sealed partial class Arenas(World world)
             switch (m.State)
             {
                 case ArenaState.ReadyCheck:
+                    UpdateEntering(m);
+                    if (m.State != ArenaState.ReadyCheck) break; // the last channel ended and started the match
                     var gone = m.Team.Keys.Where(id => Online(id) is null).ToList();
                     if (gone.Count > 0) FailReadyCheck(m, gone, "a player went offline");
-                    else if (now >= m.Due) FailReadyCheck(m, [.. m.Team.Keys.Where(id => !m.Accepted.Contains(id))], "not accepted in time");
+                    else if (now >= m.Due) FailReadyCheck(m, [.. m.Team.Keys.Where(id => !m.Accepted.Contains(id) && !m.Entering.ContainsKey(id))], "not accepted in time");
                     break;
                 case ArenaState.Arriving:
                     if (now >= m.Due) Begin(m);

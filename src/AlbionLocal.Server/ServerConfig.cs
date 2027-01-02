@@ -791,6 +791,12 @@ public sealed record ServerConfig
     public RuleSource SeasonRules { get; init; } = RuleSource.Official;
 
     /// <summary>
+    /// Season:Rollover (last): after the last client guild season ended, repeat that season with its index so the client's Guild Season
+    /// window has a current season; off keeps the server-only local seasons.
+    /// </summary>
+    public bool SeasonRollover { get; init; } = true;
+
+    /// <summary>
     /// Expeditions:Rules (Official; the pve preset Content): Official = the client's rules over content/expeditions.json (no solo runs of the
     /// group categories, the 262 invitation window, no hardcore carry, no group scaling, no extra items on every run, the leave penalty);
     /// Content = the file's SoloGroupCategories, PartyAutoAccept, HardcorePartyCarry, GroupScaling, EveryRunItems and LeavePenalty.
@@ -1470,6 +1476,13 @@ public sealed record ServerConfig
             GuildBossSeasonPoints = Flag("Guilds:BossSeasonPoints", d.GuildBossSeasonPoints),
             GuildSeasonRewards = Rules("Guilds:SeasonRewards", d.GuildSeasonRewards),
             SeasonRules = Rules("Season:Rules", d.SeasonRules),
+            SeasonRollover = Take("Season:Rollover") is not { } rollover ? d.SeasonRollover
+                : rollover.Trim().ToLowerInvariant() switch
+                {
+                    "last" => true,
+                    "off" => false,
+                    _ => throw new InvalidDataException($"Season:Rollover: '{rollover}' is not last or off"),
+                },
             ExpeditionsRules = Rules("Expeditions:Rules", d.ExpeditionsRules),
             WorldBossesExtraSpawns = Flag("WorldBosses:ExtraSpawns", d.WorldBossesExtraSpawns),
             WorldBossesLoot = Take("WorldBosses:Loot") is not { } bossLoot ? d.WorldBossesLoot

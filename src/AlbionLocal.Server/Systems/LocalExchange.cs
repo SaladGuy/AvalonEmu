@@ -89,8 +89,8 @@ public sealed class LocalExchange(World world)
         return true;
     }
 
-    // One limit per side. Funds remain spendable while an order waits. The balance
-    // and current quote are rechecked under the world lock at execution.
+    // One limit per side. Resting orders reserve their required silver (buy) or gold (sell)
+    // immediately so settlement cannot fail from later spending; cancel/expiry refunds the escrow.
     public bool Place(Player p,bool buy,long amount,long limit,out string msg)
     {
         msg="Use whole gold and a positive silver price per gold.";
@@ -99,20 +99,29 @@ public sealed class LocalExchange(World world)
         var g=c.Goals ??= new();
         if ((buy?g.BuyGold:g.SellGold)!=null) { msg="Cancel the existing order on this side first."; return false; }
         long rate=Rate(buy);
-        if (buy ? rate<=limit : rate>=limit) return Trade(p,buy,amount,amount/Unit*rate,out msg);
-        if (buy ? c.Silver<amount/Unit*limit : c.Gold<amount) { msg="Insufficient balance for this order."; return false; }
-        var order=new LocalGoldOrder(amount,limit,Clock+TimeSpan.TicksPerDay);
+        if (buy ? rate<=limit : rate>=limit) return Trade(p,buy,amount,checked(amount/Unit*rate),out msg);
+        long reserved = buy ? checked(amount / Unit * limit) : amount;
+        if (buy ? c.Silver < reserved : c.Gold < reserved) { msg="Insufficient balance for this order."; return false; }
+        Wallet.Set(p, buy ? c.Silver - reserved : c.Silver, buy ? c.Gold : c.Gold - reserved);
+        var order=new LocalGoldOrder(amount,limit,Clock+TimeSpan.TicksPerDay,reserved);
         if (buy) g.BuyGold=order; else g.SellGold=order;
         world.Saves.SaveNow(c);
-        msg=$"Gold {(buy?"buy":"sell")} order open for 24 hours. No funds reserved. Use .exchange to check.";
+        string held = buy ? $"{reserved/Unit:N0} silver" : $"{reserved/Unit:N0} gold";
+        msg=$"Gold {(buy?"buy":"sell")} order open for 24 hours ({held} reserved). Use .exchange to check.";
         return true;
     }
 
     public bool Cancel(Player p,bool buy)
     {
         var g=p.Character.Goals;
-        if (!Enabled || g==null || (buy?g.BuyGold:g.SellGold)==null) return false;
+        var order = g == null ? null : (buy ? g.BuyGold : g.SellGold);
+        if (!Enabled || g==null || order==null) return false;
         if (buy) g.BuyGold=null; else g.SellGold=null;
+        if (order.Reserved > 0)
+        {
+            var c = p.Character;
+            Wallet.Set(p, buy ? c.Silver + order.Reserved : c.Silver, buy ? c.Gold : c.Gold + order.Reserved);
+        }
         world.Saves.SaveNow(p.Character);
         return true;
     }
@@ -129,9 +138,20 @@ public sealed class LocalExchange(World world)
             bool expired=Clock>=order.Until || !Valid(order.Amount);
             if (!expired && (buy?rate>order.Limit:rate<order.Limit)) return;
             if (buy) g.BuyGold=null; else g.SellGold=null;
+            var c = p.Character;
+            // Release escrowed funds before executing or refunding so Trade always sees the reserved balance
+            // and any price improvement stays in the player's wallet.
+            if (order.Reserved > 0)
+            {
+                if (buy) c.Silver += order.Reserved; else c.Gold += order.Reserved;
+            }
             string msg="Your gold order expired.";
-            bool ok=!expired && Trade(p,buy,order.Amount,order.Amount/Unit*rate,out msg);
-            if (!ok) world.Saves.SaveNow(p.Character);
+            bool ok=!expired && Trade(p,buy,order.Amount,checked(order.Amount/Unit*rate),out msg);
+            if (!ok)
+            {
+                if (order.Reserved > 0) Wallet.Set(p, c.Silver, c.Gold);
+                world.Saves.SaveNow(c);
+            }
             p.Session.LocalNotice(msg,!ok);
         }
     }

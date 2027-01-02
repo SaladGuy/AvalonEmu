@@ -48,7 +48,7 @@ public static class AlbionTests
         OpcodeTable.Build(typeof(LoginSession), typeof(WorldSession), typeof(ChatSession));
         var login = OpcodeTable.For(typeof(LoginSession));
         var game = OpcodeTable.For(typeof(WorldSession));
-        Check(login.Handlers.Count == 10 && game.Handlers.Count == 379 && OpcodeTable.For(typeof(ChatSession)).Handlers.Count == 6 && game.Find(OperationCodes.Move) is { Quiet: true, Status: SessionStatus.InWorld }
+        Check(login.Handlers.Count == 10 && game.Handlers.Count == 381 && OpcodeTable.For(typeof(ChatSession)).Handlers.Count == 6 && game.Find(OperationCodes.Move) is { Quiet: true, Status: SessionStatus.InWorld }
               && game.Find(OperationCodes.QuestGiverRequest) is { Status: SessionStatus.InWorld }
               && game.Find(OperationCodes.SetNextTutorialState) is { Status: SessionStatus.InWorld }
               && game.Find(OperationCodes.UseFunction) is { Status: SessionStatus.InWorld }
@@ -124,6 +124,7 @@ public static class AlbionTests
         var stubs = OpcodeStubs.Load(Path.Combine(DataDir(), "..", "content", "opcode-stubs.json"), HandlerOf);
         Check(stubs.KindOf(OperationCodes.GetArenaRankings) is null && stubs.KindOf(OperationCodes.BuyPremium) == OpcodeStubs.StubKind.Response
               && stubs.KindOf(OperationCodes.QueryAllianceGuildStats) == OpcodeStubs.StubKind.Silent
+            && stubs.KindOf(OperationCodes.GetClusterInstanceInfoForStaticCluster) == OpcodeStubs.StubKind.Silent
               && stubs.KindOf(OperationCodes.CastStart) is null && stubs.KindOf(OperationCodes.RegisterToObject) is null
               && stubs.KindOf(OperationCodes.PartyFinderRegisterApplicants) is null && stubs.KindOf(OperationCodes.GetCharacterStats) is null
               && stubs.KindOf(OperationCodes.Move) is null,

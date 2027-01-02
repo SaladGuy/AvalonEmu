@@ -1,3 +1,4 @@
+using AlbionLocal.Photon;
 using System.Net;
 using System.Security.Cryptography;
 using AlbionLocal.Server.Protocol;
@@ -49,20 +50,31 @@ public sealed partial class WorldSession
         // fall back to Featured (all offers) so the tab is never blank.
         if (offers.Length == 0 && category != 0)
             offers = LocalStore.Catalog(world, 0).ToArray();
+        var web = world.Config.Web;
+        string? localBase = web.Enabled && IPAddress.IsLoopback(web.BindAddress)
+            ? $"http://127.0.0.1:{web.Port}"
+            : null;
         var events = new ShopTileUpdateEvent[offers.Length];
         for (int i = 0; i < offers.Length; i++)
         {
             var o = offers[i];
             var cost = $"{o.Gold:N0} Gold";
+            string imgUrl = localBase is not null ? $"{localBase}/shop/img/{o.Id}.png" : "";
+            // Per-tile link to the local site, naming this offer so the page can open on it.
+            string shopUrl = localBase is not null ? $"{localBase}/shop?offer={o.Id}" : "";
+            string info = $"{o.Detail}\nPrice: {cost}\nChat command: .shop buy {o.Id}";
             events[i] = (ShopTileUpdateEvent)new ShopTileUpdateEvent
             {
-                dw3 = o.Id, dw4 = $"local-{o.Id}", dw5 = requestedCategory, dw6 = 0,
-                dw7 = o.Title, dw8 = o.Detail, dw9 = cost, dxa = $".shop buy {o.Id}",
-                dxb = "", dxc = "", dxd = [o.Item], dxe = [o.Count],
-                dxf = true, dxg = false, dxh = o.Gold, dxi = o.Gold, dxj = "Gold", dxk = 1, dxl = o.Id,
+                // dw6 = 1 requests full-column tiles instead of half-height slots that overlap in the 3-column grid.
+                dw3 = o.Id, dw4 = $"local-{o.Id}", dw5 = requestedCategory, dw6 = 1,
+                dw7 = o.Title, dw8 = o.Detail, dw9 = cost, dxa = info,
+                dxb = imgUrl, dxc = imgUrl, dxd = [o.Item], dxe = [o.Count],
+                dxf = true, dxg = false, dxh = o.Gold, dxi = o.Gold, dxj = "Gold", dxk = 0, dxl = o.Id,
                 dxm = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks,
                 dxn = new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks,
-                dxp = o.Title, dxq = o.Detail, dxr = cost, dxs = "", dxt = [], dxu = "",
+                // dxu, dxv and dxw stay empty, as they were when the detail view showed the clicked tile's own title.
+                dxp = o.Title, dxq = o.Detail, dxr = cost, dxs = shopUrl,
+                dxt = imgUrl.Length > 0 ? [imgUrl] : [], dxu = "",
                 dxv = [], dxw = [], dxx = [], dxy = [], dxz = [], dx0 = [], dx1 = true
             }.FillEmpty();
         }
@@ -83,6 +95,7 @@ public sealed partial class WorldSession
         if (!web.Enabled || !web.BindAddress.Equals(IPAddress.Loopback)) return new() { a4j = "", ReturnCode = 1 };
         string ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         _checkout = (ticket, offer.Id, world.GameNow + 2 * TimeSpan.TicksPerMinute);
+        Log.Info("shop", $"issued checkout ticket for offer {offer.Id} ({offer.Title})");
         return new() { a4j = $"http://127.0.0.1:{web.Port}/shop?ticket={ticket}" };
     }
 
