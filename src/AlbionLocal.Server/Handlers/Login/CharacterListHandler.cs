@@ -78,6 +78,7 @@ public sealed partial class LoginSession
     [Handles(OperationCodes.SelectCharacter, Status = SessionStatus.Authed)]
     private SelectCharacterResponse? SelectCharacter(SelectCharacterRequest req)
     {
+        if (_account.IsBot) return new SelectCharacterResponse { ReturnCode = 0x231 };
         // Only a character of this login's account (names are unique over all accounts).
         var found = characters.Find(req.abc ?? "") is { } named && named.Account == _account.Id ? named : null;
         if (found is null)

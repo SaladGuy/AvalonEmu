@@ -40,6 +40,9 @@ public sealed record Account(Guid Id, AccountLevel Level)
     /// <summary>When the account was made (UTC; for accounts of before the real accounts, when that schema step ran).</summary>
     public DateTime Created { get; init; }
 
+    /// <summary>Whether this account belongs to a persistent server-managed bot (cannot log in from a client).</summary>
+    public bool IsBot { get; init; }
+
     /// <summary>The name to show: as typed, else the login key, else "(local)".</summary>
     public string Shown => DisplayName ?? Name ?? "(local)";
 
