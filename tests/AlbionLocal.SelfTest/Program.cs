@@ -126,6 +126,7 @@ tests.AddRange(BotGatherTest.All);
 tests.AddRange(BotPatrolTest.All);
 tests.AddRange(BotStageMTest.All);
 tests.AddRange(BotSupportTest.All);
+tests.AddRange(PersistentBotTest.All);
 tests.AddRange(IslandTest.All);
 tests.AddRange(RealEstateTest.All);
 tests.AddRange(BuildingsTest.All);
@@ -172,6 +173,7 @@ Log.Level = options.Verbose ? LogLevel.Trace : LogLevel.Warn;
 AlbionLocal.Server.Protocol.AlbionSerializer.CompressedTimeBase = AlbionLocal.Server.Game.GameTime.StartTicks;
 // --bench=<bots>: the tick benchmark instead of the tests.
 if (options.BenchDb) return Bench.RunDb();
+if (options.BenchPersistent) return PersistentBotTest.RunBenchmark();
 // --sweep=<file>: every item spell (--sweep-mobs: every spell of the mobs) cast on a test server, one JSON line each, instead of the tests.
 if (options is { Sweep: { } file, SweepMobs: true }) return MobSweep.Run(file, options.SweepOnly);
 if (options.Sweep is { } sweep) return SpellSweep.Run(sweep, options.SweepOnly);
