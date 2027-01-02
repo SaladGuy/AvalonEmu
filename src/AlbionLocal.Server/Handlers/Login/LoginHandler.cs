@@ -144,6 +144,11 @@ public sealed partial class LoginSession
 
         var now = UtcNow();
         var account = characters.FindAccount(name);
+        if (account is { IsBot: true })
+        {
+            Passwords.Dummy(password);
+            return Refused(LoginCodes.InvalidAccountNameOrPassword, "invalid name or password", $"{account}: bot account login refused");
+        }
         if (account is null)
         {
             if (characters.Account.Name is null

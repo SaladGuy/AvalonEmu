@@ -22,6 +22,9 @@ public sealed class Character
     /// </summary>
     [JsonIgnore] public bool Transient { get; init; }
 
+    /// <summary>Whether this character belongs to a persistent bot account (accounts.is_bot = 1).</summary>
+    [JsonIgnore] public bool IsBotAccount { get; set; }
+
     /// <summary>
     /// The account the character belongs to (one per login name since stage 7; ICharacterRepository.OpenAccount). Empty =
     /// none given: the repository stores such a character in the local account (<see cref="Persistence.ICharacterRepository.Account"/>).
@@ -290,7 +293,7 @@ public sealed class Character
     /// <summary>A deep copy: what the repository hands out and what a save snapshot holds share nothing with the original.</summary>
     public Character Clone() => new()
     {
-        Id = Id, Name = Name, Statement = Statement, Account = Account, Template = Template, AvatarRing = AvatarRing, Appearance = Appearance, Tutorial = Tutorial,
+        Id = Id, Name = Name, Statement = Statement, Account = Account, IsBotAccount = IsBotAccount, Template = Template, AvatarRing = AvatarRing, Appearance = Appearance, Tutorial = Tutorial,
         Customization = [.. Customization], Clothes = [.. Clothes],
         Cluster = Cluster, PositionX = PositionX, PositionY = PositionY, Direction = Direction,
         PreviousCluster = PreviousCluster, LastLeftAt = LastLeftAt, LastCity = LastCity, PendingTransfer = PendingTransfer, DungeonReturn = DungeonReturn, Created = Created,

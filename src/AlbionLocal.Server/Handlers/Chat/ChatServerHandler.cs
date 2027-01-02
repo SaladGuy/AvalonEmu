@@ -31,7 +31,13 @@ public sealed partial class ChatSession
         if (Account != Guid.Empty && Account != found.Account) world.Accounts.Detach(Account, this);
         Account = found.Account;
         Bind(c);
-        Level = world.Characters.FindAccount(found.Account)?.Level ?? AccountLevel.Player;
+        var regAccount = world.Characters.FindAccount(found.Account);
+        if (regAccount is { IsBot: true })
+        {
+            Log.Warn(Name, $"peer {Peer.PeerId}: register refused, bot accounts cannot register chat peers");
+            return new GenericResponse { ReturnCode = RegisterRefused };
+        }
+        Level = regAccount?.Level ?? AccountLevel.Player;
         world.Accounts.Attach(Account, this); // the account's; a re-Login keeps it (LoginHandler), the next Select may move it (ChatHub.Selected)
         Status = SessionStatus.Authed;
         Log.Info(Name, $"peer {Peer.PeerId} registers for '{c.Name}'");

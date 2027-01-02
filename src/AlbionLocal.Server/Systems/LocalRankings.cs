@@ -88,10 +88,13 @@ public sealed class LocalRankings(World world)
         return [.. results.OrderByDescending(r => r.Score).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Id).Take(Math.Clamp(take, 1, 100))];
     }
 
+    /// <summary>Forces the next leaderboard read to reload saved ranking rows (called after bot seeding/wipe/reset).</summary>
+    public void Invalidate() => _refresh = TimeSpan.MinValue;
+
     private void RefreshSaved()
     {
         if (world.Clock.Now < _refresh) return;
-        _saved = [.. world.Characters.List().Where(c => !c.Transient)];
+        _saved = [.. world.Characters.RankingCharacters().Where(c => !c.Transient)];
         _refresh = world.Clock.Now + TimeSpan.FromSeconds(15);
     }
 
@@ -99,8 +102,33 @@ public sealed class LocalRankings(World world)
     {
         var players = _saved.ToDictionary(c => c.Id);
         foreach (var map in world.Maps.Maps)
+        {
             foreach (var p in map.Players.Values)
                 if (!p.IsBot && !p.Character.Transient) players[p.Character.Id] = p.Character;
+            foreach (var b in map.Bots.Values)
+                if (b.IsPersistentBot && !b.Character.Transient) players[b.Character.Id] = b.Character;
+        }
+        // Overlay unflushed in-memory progression for online-not-visible persistent bots.
+        if (world.Bots.Persistent.ActiveMode)
+        {
+            int week = Week;
+            foreach (var e in world.Bots.Persistent.All)
+            {
+                if (e.Visible is not null || e.PendingFame <= 0) continue;
+                if (!players.TryGetValue(e.Record.CharacterId, out var c)) continue;
+                var copy = new Character
+                {
+                    Id = c.Id, Name = c.Name, Fame = c.Fame + e.PendingFame,
+                    Template = c.Template, AvatarRing = c.AvatarRing, Faction = c.Faction, Appearance = c.Appearance,
+                    Goals = c.Goals is null ? new GoalLog() : new GoalLog { Ranking = c.Goals.Ranking is null ? null : new LocalFame { Week = c.Goals.Ranking.Week, All = [.. c.Goals.Ranking.All], This = [.. c.Goals.Ranking.This], Last = [.. c.Goals.Ranking.Last] } },
+                };
+                if (e.PendingPvpFame > 0) Record(copy, e.PendingPvpFame, FameSource.Kill, pvp: true);
+                if (e.PendingPveFame > 0) Record(copy, e.PendingPveFame, FameSource.Kill, pvp: false);
+                if (e.PendingGatheringFame > 0) Record(copy, e.PendingGatheringFame, FameSource.Harvest, pvp: false);
+                if (e.PendingCraftingFame > 0) Record(copy, e.PendingCraftingFame, FameSource.Craft, pvp: false);
+                players[copy.Id] = copy;
+            }
+        }
         return players;
     }
 

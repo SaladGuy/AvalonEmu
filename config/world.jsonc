@@ -213,7 +213,15 @@
   //   "Seconds": "gamedata"    // the window before the knockdown; "gamedata" = <DeathRecap timeframe> (180 s)
   // },
   // "Bots": {                // player bots (stage I; README "Player bots"): not official, so Enabled false; the rest matters only with them on (pve: Enabled true)
-  //   "Enabled": false,        // the master switch over every kind below (pve: true); .bot on|off for this run only (not saved, no .bot reload); the tables (counts per zone, names, gear) are content/bots.json
+  //   "Enabled": false,        // the master switch over every kind below (pve: true);
+  //   "Mode": "Simulated",     // "Simulated" (ephemeral world bots) or "Persistent" (saved bot accounts/characters with schedules, social auto-accept, lootable death drops and progression)
+  //   "Persistent": {          // used when Mode is "Persistent" (requires Roster:Enabled true)
+  //     "Count": 1000,         // number of permanent bot accounts/characters to seed from the roster
+  //     "SaveSeconds": 120,    // periodic staggered save interval for active persistent bots
+  //     "MaxOnline": 0,        // cap on logically online persistent bots (0 = uncapped)
+  //     "Schedule": { "Enabled": true, "TimeZone": "Europe/Zagreb", "SessionsPerDay": 2, "SessionMinutes": "120-300", "PartyGraceMinutes": 15 },
+  //     "Progression": { "FameFactor": 0.5 }
+  //   }, .bot on|off for this run only (not saved, no .bot reload); the tables (counts per zone, names, gear) are content/bots.json
   //   // The kind switches (true in both presets: official is all off through Enabled false alone, pve runs every kind); each needs Enabled:
   //   "World": { "Enabled": true }, // the open-world population (City, Gatherer, Patrol, Drifter bots); false = none, the content bots below stay
   //   "Zones": [],             // zone classes (City, Start, Roads, Mists, Safe, Yellow, Orange, Red, Black) or cluster ids where world bots may spawn; [] = everywhere content/bots.json gives bots

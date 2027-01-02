@@ -271,10 +271,15 @@ public sealed partial class WorldSession
     /// </summary>
     private (Character Character, Guid Account)? JoinCharacter(Guid key)
     {
-        if (world.Config.JoinByCharacterId && world.LoadCharacter(key) is { } c) return (c, c.Account);
+        if (world.Config.JoinByCharacterId && world.LoadCharacter(key) is { IsBotAccount: false } c) return (c, c.Account);
         if (!world.Accounts.Sessions(key).OfType<LoginSession>().Any(s => s.Status == SessionStatus.Authed))
         {
             Log.Warn(Name, $"join refused: key 0 {key} has no logged-in login connection (log in first)");
+            return null;
+        }
+        if (world.Characters.FindAccount(key) is { IsBot: true })
+        {
+            Log.Warn(Name, "join refused: bot accounts cannot join from a client");
             return null;
         }
         if (world.Characters.FindAccount(key) is { BannedUntil: { } banned } && banned > DateTime.UtcNow)

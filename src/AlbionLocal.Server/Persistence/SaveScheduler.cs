@@ -26,14 +26,17 @@ public sealed class SaveScheduler : IDisposable
     /// <summary>How long <see cref="Dispose"/> keeps retrying a write that fails before giving it up (Ctrl+C has to end).</summary>
     public static readonly TimeSpan StopRetryTime = TimeSpan.FromSeconds(5);
 
+    private const int MaxPeriodicBotsPerTick = 25;
     private readonly ICharacterRepository _repository;
     private readonly Action<Character> _refresh;
+    private readonly TimeSpan _botPeriod;
 
     // World side, under World.Sync: live characters with unsaved changes and when each is due (MaxValue = periodic save).
     private readonly Dictionary<Guid, (Character Live, TimeSpan Due)> _dirty = new();
     private readonly List<Character> _ready = [];
     private TimeSpan _now;
     private TimeSpan? _nextPeriod;
+    private TimeSpan? _nextBotPeriod;
 
     // Writer side, under _gate: the newest snapshot per character not yet written, in the order they were first queued,
     // and how often the write of a queued snapshot has failed so far (none = not tried yet).
@@ -51,10 +54,11 @@ public sealed class SaveScheduler : IDisposable
     /// Called on the live character right before each snapshot (under World.Sync), for state kept elsewhere until then:
     /// the World writes the joined player's position into it.
     /// </param>
-    public SaveScheduler(ICharacterRepository repository, Action<Character>? refresh = null)
+    public SaveScheduler(ICharacterRepository repository, Action<Character>? refresh = null, TimeSpan? botPeriod = null)
     {
         _repository = repository;
         _refresh = refresh ?? (_ => { });
+        _botPeriod = botPeriod is { } bp && bp > TimeSpan.Zero ? bp : TimeSpan.FromSeconds(120);
         _writer = new Thread(Write) { Name = "saves", IsBackground = true };
         _writer.Start();
     }
@@ -73,7 +77,9 @@ public sealed class SaveScheduler : IDisposable
 
     private void Mark(Character c, TimeSpan due)
     {
-        if (c.Transient) return; // stage I: a bot's character is never saved (the one choke point of every save path)
+        if (c.Transient) return;
+        // Downgrade routine short-delay saves for persistent bots to the slower periodic cadence.
+        if (c.IsBotAccount && due > _now && due != TimeSpan.MaxValue) due = TimeSpan.MaxValue;
         if (_dirty.TryGetValue(c.Id, out var d) && d.Due < due) due = d.Due;
         _dirty[c.Id] = (c, due);
     }
@@ -158,11 +164,44 @@ public sealed class SaveScheduler : IDisposable
     {
         _now = now;
         _nextPeriod ??= now + Period;
+        _nextBotPeriod ??= now + _botPeriod;
         var periodic = now >= _nextPeriod;
         if (periodic) _nextPeriod = now + Period;
+        var botPeriodic = now >= _nextBotPeriod;
+        var botsQueued = 0;
+        var moreBotsPending = false;
         foreach (var (live, due) in _dirty.Values)
-            if (periodic || now >= due) _ready.Add(live);
+        {
+            if (live.IsBotAccount)
+            {
+                if (now >= due) _ready.Add(live);
+                else if (botPeriodic)
+                {
+                    if (botsQueued < MaxPeriodicBotsPerTick) { _ready.Add(live); botsQueued++; }
+                    else moreBotsPending = true;
+                }
+            }
+            else if (periodic || now >= due) _ready.Add(live);
+        }
+        if (botPeriodic && !moreBotsPending) _nextBotPeriod = now + _botPeriod;
         Flush(_ready);
+    }
+
+    /// <summary>Drops any pending or queued snapshots for <paramref name="ids"/> (used before wiping or resetting bots).</summary>
+    public void DropPending(IReadOnlyCollection<Guid> ids)
+    {
+        if (ids.Count == 0) return;
+        var set = ids as HashSet<Guid> ?? [.. ids];
+        foreach (var id in set) _dirty.Remove(id);
+        lock (_gate)
+        {
+            foreach (var id in set)
+            {
+                _queued.Remove(id);
+                _failures.Remove(id);
+                if (_links.Remove(id, out var group)) group.Remove(id);
+            }
+        }
     }
 
     private void Flush(List<Character> ready)

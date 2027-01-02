@@ -40,6 +40,9 @@ public sealed record Account(Guid Id, AccountLevel Level)
     /// <summary>When the account was made (UTC; for accounts of before the real accounts, when that schema step ran).</summary>
     public DateTime Created { get; init; }
 
+    /// <summary>Whether this account belongs to a persistent server-managed bot (cannot log in from a client).</summary>
+    public bool IsBot { get; init; }
+
     /// <summary>The name to show: as typed, else the login key, else "(local)".</summary>
     public string Shown => DisplayName ?? Name ?? "(local)";
 
@@ -107,6 +110,9 @@ public interface ICharacterRepository : IDisposable
 
     /// <summary>All characters of all accounts in creation order.</summary>
     IReadOnlyList<Character> List();
+
+    /// <summary>Lightweight ranking projection (id, name, fame, look, goals) without loading inventories or banks.</summary>
+    IReadOnlyList<Character> RankingCharacters() => List();
 
     /// <summary>
     /// The faction fields of all characters in creation order (the internal API's faction pages): what <see cref="List()"/> gives

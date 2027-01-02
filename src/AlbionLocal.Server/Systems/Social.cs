@@ -98,7 +98,7 @@ public sealed class Social
     /// <summary>The joined player of <paramref name="character"/> on any map; null while it changes cluster or is logged out.</summary>
     private Player? Playing(Guid character) => world.Parties.Online(character);
 
-    private bool Online(Guid character) => _online.Contains(character) || Playing(character) is not null;
+    private bool Online(Guid character) => _online.Contains(character) || Playing(character) is not null || world.Bots.Persistent.IsOnline(character);
 
     /// <summary>An event to the joined player of <paramref name="character"/>; one online without a player (a cluster change) gets its lists again at its next Join.</summary>
     private void Send(Guid character, AlbionEvent e)
@@ -249,6 +249,29 @@ public sealed class Social
         Offline(c.Id, c.Name, DateTime.UtcNow.Ticks);
     }
 
+    /// <summary>Clears a cached negative profile lookup when a persistent bot character is created.</summary>
+    public void ClearNoRow(Guid character) => _noRow.Remove(character);
+
+    /// <summary>Notifies online friends that a persistent bot entered its scheduled online session.</summary>
+    public void BotOnline(Guid character, string name)
+    {
+        _noRow.Remove(character);
+        var friends = FriendsOf(character);
+        if (friends.Count == 0) return;
+        var ev = new FriendOnlineStatusEvent { cbt = true, cbu = character, cbv = name };
+        foreach (var f in friends) Send(f, ev);
+    }
+
+    /// <summary>Notifies online friends that a persistent bot left its scheduled online session.</summary>
+    public void BotOffline(Guid character, string name, long leftAt)
+    {
+        if (_profiles.TryGetValue(character, out var p)) _profiles[character] = p with { LastLeftAt = leftAt };
+        var friends = FriendsOf(character);
+        if (friends.Count == 0) return;
+        var ev = new FriendOnlineStatusEvent { cbu = character, cbv = name, Extra = new() { [0] = false } };
+        foreach (var f in friends) Send(f, ev);
+    }
+
     private void Offline(Guid character, string name, long leftAt)
     {
         _online.Remove(character);
@@ -384,6 +407,8 @@ public sealed class Social
         Request(me, to, now);
         Send(to, RequestEvent(me, ProfileOf(p.Character)));
         Log.Info("social", $"'{p.Character.Name}' asks '{target.Name}' to be friends");
+        if (world.Bots.Persistent.ActiveMode && world.Bots.Persistent.Find(to) is { LogicalOnline: true })
+            world.Bots.Social.PersistentFriendInvited(me, to);
         return Entry(to, target, 0);
     }
 
@@ -442,6 +467,34 @@ public sealed class Social
             arc = from, ard = other.Name, are = Online(from), arf = (short)other.Avatar, arg = (short)other.AvatarRing,
             arh = other.Faction, ari = other.Appearance, arj = other.Statement, ark = GuildName(from), arl = LastSeen(from, other), arm = true,
         };
+    }
+
+    /// <summary>Answers a pending friend request on behalf of a persistent bot (online or offline).</summary>
+    public bool AnswerForBot(Guid botId, Guid from, bool accept)
+    {
+        if (_outgoing.GetValueOrDefault(from)?.ContainsKey(botId) != true) return false;
+        var canAccept = accept && FriendsOf(botId).Count < Config.SocialFriendLimit && FriendsOf(from).Count < Config.SocialFriendLimit;
+        store?.RemoveFriendRequest(from, botId);
+        Unrequest(from, botId);
+        if (!canAccept || Profile(from) is not { } other)
+        {
+            Send(from, Answered(botId, accepted: false));
+            return false;
+        }
+        store?.AddFriends(botId, from, UtcNow);
+        Befriend(botId, from);
+        Send(from, Answered(botId, accepted: true));
+        var botName = world.Bots.Persistent.Find(botId)?.Name ?? botId.ToString();
+        Log.Info("social", $"persistent bot '{botName}' accepted friend request from '{other.Name}'");
+        return true;
+    }
+
+    /// <summary>Schedules auto-accept for any stored friend requests waiting on a persistent bot when it comes online.</summary>
+    public void ProcessPendingBotRequests(Guid botId)
+    {
+        if (_incoming.GetValueOrDefault(botId) is not { Count: > 0 } pending) return;
+        foreach (var from in pending.ToList())
+            world.Bots.Social.PersistentFriendInvited(from, botId);
     }
 
     /// <summary>FriendCancelnvitation (268, s5 {0 target}): our request to it is gone and it gets 298 {us}; the answer is the empty RC 0 either way (SPEC §1.5).</summary>

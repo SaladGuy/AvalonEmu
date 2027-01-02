@@ -1986,7 +1986,7 @@ public sealed record ServerConfig
         const string zoneRules = "Bots:PvpRulesByZone:"; // Bots:PvpRulesByZone:<warning type> = a Bots:PvpRules value
         var byZone = values.Keys.Where(k => k.StartsWith(zoneRules, StringComparison.OrdinalIgnoreCase)).ToList()
             .ToDictionary(k => k[zoneRules.Length..], k => Choice(k, d.PvpRules), StringComparer.OrdinalIgnoreCase);
-        return new BotOptions
+        var parsed = new BotOptions
         {
             Enabled = Flag("Bots:Enabled", d.Enabled),
             WorldEnabled = Flag("Bots:World:Enabled", d.WorldEnabled),
@@ -2141,7 +2141,19 @@ public sealed record ServerConfig
             TravelMaxHops = Int("Bots:Travel:MaxHops", d.TravelMaxHops, 1, 50),
             GathererTripMinutes = Number("Bots:Gatherer:TripMinutes", d.GathererTripMinutes, 1, 1440),
             GathererBankAtHome = Flag("Bots:Gatherer:BankAtHome", d.GathererBankAtHome),
+            Mode = Choice("Bots:Mode", d.Mode),
+            PersistentCount = Int("Bots:Persistent:Count", d.PersistentCount, 1, 8000),
+            PersistentSaveSeconds = Number("Bots:Persistent:SaveSeconds", d.PersistentSaveSeconds, 5, 3600),
+            PersistentScheduleEnabled = Flag("Bots:Persistent:Schedule:Enabled", d.PersistentScheduleEnabled),
+            PersistentScheduleTimeZone = Take("Bots:Persistent:Schedule:TimeZone") is { } tz && tz.Trim().Length > 0 ? tz.Trim() : d.PersistentScheduleTimeZone,
+            PersistentSessionsPerDay = Int("Bots:Persistent:Schedule:SessionsPerDay", d.PersistentSessionsPerDay, 1, 6),
+            PersistentSessionMinutes = Range("Bots:Persistent:Schedule:SessionMinutes", d.PersistentSessionMinutes, 1, 1440),
+            PersistentPartyGraceMinutes = Number("Bots:Persistent:Schedule:PartyGraceMinutes", d.PersistentPartyGraceMinutes, 0, 120),
+            PersistentMaxOnline = Int("Bots:Persistent:MaxOnline", d.PersistentMaxOnline, 0, 8000),
         };
+        if (parsed.Mode == BotMode.Persistent && !parsed.RosterEnabled)
+            throw new InvalidDataException("Bots:Mode Persistent requires Bots:Roster:Enabled true");
+        return parsed;
 
         // Bots:Gear:EnchantChance:<zone> / ArtifactChance:<zone>: chances 0..1 per zone class over the preset's (a zone left out keeps its value).
         IReadOnlyDictionary<string, double> ByZone(string prefix, IReadOnlyDictionary<string, double> fallback)
@@ -2753,6 +2765,9 @@ public enum CorruptedInvasionMode
 }
 
 /// <summary>The look of a bot (Bots:Look): a preset of characters.xml AvatarToCustomizationPresets, or a free mesh and colour per item.</summary>
+/// <summary>How world bots are backed: transient fake players or persistent saved characters.</summary>
+public enum BotMode { Simulated, Persistent }
+
 public enum BotLook
 {
     Presets,
@@ -2918,6 +2933,36 @@ public sealed record BotOptions
 
     /// <summary>Bots:Roster:Size (1500, 1-8000): how many identities the roster has; when all of a kind are online a fresh name is drawn as before.</summary>
     public int RosterSize { get; init; } = 1500;
+
+    /// <summary>Bots:Mode (Simulated): Simulated keeps transient fake players; Persistent stores roster identities as real accounts and characters.</summary>
+    public BotMode Mode { get; init; } = BotMode.Simulated;
+
+    /// <summary>Bots:Persistent:Count (1000, 1-8000): number of roster identities created as persistent bots (capped by RosterSize).</summary>
+    public int PersistentCount { get; init; } = 1000;
+
+    /// <summary>Bots:Persistent:SaveSeconds (120): periodic save interval for dirty persistent bot characters.</summary>
+    public double PersistentSaveSeconds { get; init; } = 120;
+
+    /// <summary>Bots:Persistent:Schedule:Enabled (true): per-bot daily login/logout sessions; false keeps all persistent bots online.</summary>
+    public bool PersistentScheduleEnabled { get; init; } = true;
+
+    /// <summary>Bots:Persistent:Schedule:TimeZone ("Europe/Zagreb"): IANA or Windows time zone for daily bot sessions.</summary>
+    public string PersistentScheduleTimeZone { get; init; } = "Europe/Zagreb";
+
+    /// <summary>Bots:Persistent:Schedule:SessionsPerDay (2, 1-6): daily sessions per persistent bot.</summary>
+    public int PersistentSessionsPerDay { get; init; } = 2;
+
+    /// <summary>Bots:Persistent:Schedule:SessionMinutes ("120-300"): duration range of each persistent bot session in minutes.</summary>
+    public (double Min, double Max) PersistentSessionMinutes { get; init; } = (120, 300);
+
+    /// <summary>Bots:Persistent:Schedule:PartyGraceMinutes (15): extra time before a scheduled logout removes a bot from a human's party.</summary>
+    public double PersistentPartyGraceMinutes { get; init; } = 15;
+
+    /// <summary>Bots:Persistent:MaxOnline (0, 0-8000): optional cap on concurrently scheduled online persistent bots (0 = unlimited).</summary>
+    public int PersistentMaxOnline { get; init; }
+
+    /// <summary>Multiplier on persistent bot background progression fame (Bots:Persistent:Progression:FameFactor).</summary>
+    public double PersistentProgressionFameFactor { get; init; } = 0.5;
 
     /// <summary>
     /// Bots:Schedule:Hours (24 × 1.0) or Bots:Schedule:Points ({ hour: factor }, linear between the points, wrapping at midnight): the factor

@@ -219,7 +219,15 @@ public sealed partial class WebPanel
             online = true,
             brandHint = "AvalonEmu",
             playersOnline = players.Count(p => !p.IsBot),
-            bots = players.Count(p => p.IsBot),
+            bots = _world.Bots.Count,
+            persistentBots = new
+            {
+                mode = _world.Config.Bots.Mode.ToString(),
+                stored = _world.Bots.Persistent.TotalCount,
+                active = _world.Bots.Persistent.ActiveCount,
+                online = _world.Bots.Persistent.OnlineCount,
+                visible = _world.Bots.Persistent.VisibleCount,
+            },
             maps = _world.Maps.Maps.Count(),
             uptimeSeconds = (long)up.TotalSeconds,
             startedUtc = _started,

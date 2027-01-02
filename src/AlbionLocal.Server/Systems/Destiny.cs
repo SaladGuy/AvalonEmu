@@ -78,6 +78,12 @@ public static class Destiny
         if (guild && !pvp) p.World.Factions.OnFame(p, gain, ctx.Source); // stageN faction SPEC §2: faction points and standing in a warfare cluster
         if (ctx.Source == FameSource.Kill) Attunement.OnFame(p, gain); // stageN awakening SPEC §5: the awakened weapon in hand gains attunement
         if (guild) GoldRewards.OnFame(p, gain, ctx); // stageR gold (not official, Gold:Rewards): the day's first fame gives a little gold
+        if (!p.IsBot && !pvp && ctx.Source == FameSource.Kill && p.Map is { } pMap)
+        {
+            foreach (var comp in p.World.Companions.Of(p.Character.Id))
+                if (comp.IsPersistentBot && comp.Map == pMap)
+                    p.World.Bots.Persistent.Progression.OnPartyPveFame(comp, gain);
+        }
         p.World.Modules.FameGained(p, gain, ctx, source, pvp); // the modules' Players.OnFameGained
         return steps;
     }

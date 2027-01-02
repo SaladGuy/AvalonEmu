@@ -179,7 +179,7 @@ public sealed partial class WebPanel : IDisposable
         var account = name.Length == 0 ? null : _world.Characters.FindAccount(name);
         var ok = account?.PasswordHash is { } hash ? Passwords.Verify(password, hash) : DummyFalse(password);
         var now = DateTime.UtcNow;
-        if (!ok || account is not { Level: AccountLevel.Admin } || account.BannedUntil is { } b && b > now)
+        if (!ok || account is not { Level: AccountLevel.Admin, IsBot: false } || account.BannedUntil is { } b && b > now)
         {
             Log.Warn("web", $"admin login refused for '{name}' from {r.Remote}" + (ok ? " (not an Admin account, or banned)" : ""));
             await Task.Delay(300);
@@ -321,7 +321,9 @@ public sealed partial class WebPanel : IDisposable
     {
         // The database outside the world lock (the repository has its own): the accounts and one COUNT per account, not a List of every
         // character of every account on the world thread (100 ms and more with a few thousand characters); then who is online, there.
-        var accounts = _world.Characters.Accounts();
+        var allAccounts = _world.Characters.Accounts();
+        var botAccountCount = allAccounts.Count(a => a.IsBot);
+        var accounts = allAccounts.Where(a => !a.IsBot).ToList();
         var counts = _world.Characters.CharacterCounts();
         var rows = await OnWorld(() =>
         {
@@ -332,7 +334,8 @@ public sealed partial class WebPanel : IDisposable
             return accounts.Select(a => new AccountRow(a, counts.GetValueOrDefault(a.Id), _world.Accounts.Sessions(a.Id).Count > 0 || inWorld.Contains(a.Id))).ToList();
         });
         var now = DateTime.UtcNow;
-        var body = new StringBuilder($"<div class=card><h2>Accounts ({rows.Count})</h2><div class=scroll><table>")
+        var botNote = botAccountCount > 0 ? $" <small>(+{botAccountCount} persistent bot accounts hidden)</small>" : "";
+        var body = new StringBuilder($"<div class=card><h2>Accounts ({rows.Count}){botNote}</h2><div class=scroll><table>")
             .Append("<tr><th>Name</th><th>Level</th><th>Chars</th><th>State</th><th>Created</th></tr>");
         foreach (var (a, chars, online) in rows)
             body.Append($"<tr><td><a href=\"/admin/account?id={a.Id}\">{H(a.Shown)}</a></td><td>{a.Level}</td><td>{chars}</td><td>{H(State(a, online, now))}</td>")

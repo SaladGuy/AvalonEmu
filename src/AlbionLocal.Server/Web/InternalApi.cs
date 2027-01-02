@@ -188,7 +188,9 @@ public sealed class InternalApi : IDisposable
                 var charactersByAccount = _world.Characters.Names() // not List(): every character with its items
                     .GroupBy(c => c.Account)
                     .ToDictionary(g => g.Key, g => g.OrderBy(c => c.Name).ToList());
+                var includeBots = string.Equals(r.Q("bots"), "1", StringComparison.Ordinal) || string.Equals(r.Q("bots"), "true", StringComparison.OrdinalIgnoreCase);
                 var found = _world.Characters.Accounts()
+                    .Where(a => includeBots || !a.IsBot)
                     .Where(a => query.Length == 0
                         || a.Shown.Contains(query, StringComparison.OrdinalIgnoreCase)
                         || a.Id.ToString("D").Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -320,7 +322,8 @@ public sealed class InternalApi : IDisposable
 
     /// <summary>A GameMaster manages Players, an Admin Players and GameMasters; nobody itself, an equal or the local account.</summary>
     private static bool CanManageAccount(Account actor, Account target) =>
-        target.Id != AlbionLocal.Server.Persistence.Account.LocalId
+        !target.IsBot
+        && target.Id != AlbionLocal.Server.Persistence.Account.LocalId
         && actor.Level >= AccountLevel.GameMaster
         && target.Level < actor.Level;
 
@@ -436,7 +439,7 @@ public sealed class InternalApi : IDisposable
 
         var account = _world.Characters.FindAccount(name);
         var now = DateTime.UtcNow;
-        if (account is null)
+        if (account is null || account.IsBot)
         {
             Passwords.Dummy(password);
             throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid account name or password.");

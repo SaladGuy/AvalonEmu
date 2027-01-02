@@ -128,6 +128,8 @@ public sealed partial class Guilds
 
     private Player? Online(Guid character) => world.Parties.Online(character);
 
+    private bool IsMemberOnline(Guid character) => Online(character) is not null || world.Bots.Persistent.IsOnline(character);
+
     private DateTime UtcNow => new(world.GameNow, DateTimeKind.Utc);
 
     /// <summary>The joined player called <paramref name="name"/> (case-insensitive), the newest one; null when none.</summary>
@@ -186,11 +188,11 @@ public sealed partial class Guilds
     public GuildUpdateEvent FullUpdate(Guild g, bool tutorial)
     {
         var now = world.GameNow;
-        var players = g.Members.Select(m => (m, p: Online(m.Id))).ToList();
+        var players = g.Members.Select(m => (m, p: Online(m.Id), on: IsMemberOnline(m.Id))).ToList();
         // The offline members' portraits: the social profile cache, the uncached ones in one narrow read (no character loads).
         var stored = world.Social.StoredProfiles([.. players.Where(x => x.p is null).Select(x => x.m.Id)]);
-        var rows = players.Select(x => (x.m, x.p, portrait: Portrait(x.p, stored.GetValueOrDefault(x.m.Id))))
-            .OrderBy(x => x.p is null).ToList();
+        var rows = players.Select(x => (x.m, x.p, x.on, portrait: Portrait(x.p, stored.GetValueOrDefault(x.m.Id))))
+            .OrderBy(x => !x.on).ToList();
         var logo = g.Logo;
         var alliance = world.Alliances.OfGuild(g.Id);
         return new GuildUpdateEvent
@@ -198,8 +200,8 @@ public sealed partial class Guilds
             cf1 = g.Id,
             cf2 = [.. rows.Select(x => x.m.Id)],                                   // [1]
             cf3 = [.. rows.Select(x => x.m.Name)],                                 // [2]
-            cf4 = [.. rows.Select(x => x.p is not null)],                          // [3]
-            cf5 = [.. rows.Select(x => x.p is not null ? now : x.m.LastSeen.Ticks)], // [4] GameTimeStamp[]
+            cf4 = [.. rows.Select(x => x.on)],                                     // [3]
+            cf5 = [.. rows.Select(x => x.on ? now : x.m.LastSeen.Ticks)],          // [4] GameTimeStamp[]
             cf6 = [.. rows.Select(x => (byte)x.m.Role)],                           // [5] GuildRole[]
             cf7 = [.. rows.Select(x => x.portrait.Body)],                          // [6] the character body
             cf8 = [.. rows.Select(x => x.portrait.Avatar)],                        // [7] the avatar
@@ -381,14 +383,21 @@ public sealed partial class Guilds
         if (Of(inviter.Character.Id) is not { } g) return NotInGuild;
         var me = g.Find(inviter.Character.Id)!;
         if (!g.Has(me, GuildRoles.Invite)) return NoInviteRight;
-        if (OnlineByName(name) is not { } to)
+        Player? to = OnlineByName(name);
+        Bots.PersistentBotEntry? botTarget = null;
+        if (to is null)
         {
-            if (string.IsNullOrWhiteSpace(name) || world.Characters.Find(name.Trim()) is not { } offline) return PlayerDoesNotExist;
-            targetName = offline.Name;
-            return PlayerNotOnline;
+            if (world.Bots.Persistent.ActiveMode && world.Bots.Persistent.FindOnlineByName(name) is { } onlineBot)
+                botTarget = onlineBot;
+            else
+            {
+                if (string.IsNullOrWhiteSpace(name) || world.Characters.Find(name.Trim()) is not { } offline) return PlayerDoesNotExist;
+                targetName = offline.Name;
+                return PlayerNotOnline;
+            }
         }
-        targetName = to.Character.Name;
-        var id = to.Character.Id;
+        targetName = to is not null ? to.Character.Name : botTarget!.Name;
+        var id = to is not null ? to.Character.Id : botTarget!.Record.CharacterId;
         if (id == me.Id) return InviteSelf;
         if (Of(id) is not null) return PlayerInGuild;
         if (InviteOf(id) is { } open && open.Guild == g.Id && open.Expires > world.Clock.Now) return PlayerInvited;
@@ -400,8 +409,16 @@ public sealed partial class Guilds
             return ChangeCooldown;
         }
         _invites[id] = new GuildInvite(g.Id, me.Id, me.Name, id, world.Clock.Now + TimeSpan.FromSeconds(Config.GuildInviteSeconds));
-        to.Session.Send(new InvitedToGuildEvent { cl5 = g.Id, cl6 = me.Name, cl7 = g.Name });
-        Log.Info("guild", $"'{me.Name}' invites '{to.Character.Name}' into guild '{g.Name}'");
+        if (to is not null)
+        {
+            to.Session.Send(new InvitedToGuildEvent { cl5 = g.Id, cl6 = me.Name, cl7 = g.Name });
+            Log.Info("guild", $"'{me.Name}' invites '{to.Character.Name}' into guild '{g.Name}'");
+        }
+        else
+        {
+            Log.Info("guild", $"'{me.Name}' invites persistent bot '{botTarget!.Name}' into guild '{g.Name}'");
+            world.Bots.Social.GuildInvited(id, botTarget.Name, inviter);
+        }
         return 0;
     }
 
@@ -445,6 +462,34 @@ public sealed partial class Guilds
         SendTo(g, tags, except: member.Id);
         Announce(p);
         Mailer.GuildNotice(world, g, "New member", $"{member.Name} joined the guild."); // stageJ mail SPEC §3: the guild's mailbox
+    }
+
+    /// <summary>Accepts an open guild invitation on behalf of a persistent bot (whether visible on a map or online-not-visible).</summary>
+    public short AcceptForBot(Guid botId, string botName, out Guild? guild)
+    {
+        guild = null;
+        if (!Enabled || !_invites.Remove(botId, out var invite) || invite.Expires <= world.Clock.Now) return Refused;
+        if (Of(botId) is not null) return JoinInGuild;
+        if (!_byId.TryGetValue(invite.Guild, out var g)) return Refused;
+        if (g.Members.Count >= Config.GuildMaxMembers) return JoinGuildFull;
+        if (!world.Alliances.Fits(g)) return JoinAllianceFull;
+        if (CooldownEnd(botId) is not null) return JoinCooldown;
+        var member = new GuildMember(botId, botName, g.Available(Config.GuildJoinRole), UtcNow);
+        g.Members.Add(member);
+        _byMember[botId] = g;
+        Save(g);
+        Changed(botId);
+        Welcome(g, botId);
+        AddLog(g, GuildLogType.Event, GuildLogReason.Invited, invite.InviterName, member.Name);
+        var tags = Tags(g);
+        var isOnline = world.Bots.Persistent.IsOnline(botId);
+        SendTo(g, PlayerUpdate(member, KindAdd, online: isOnline), except: member.Id);
+        SendTo(g, tags, except: member.Id);
+        if (world.Bots.Persistent.FindVisible(botId) is { } live) Announce(live);
+        Mailer.GuildNotice(world, g, "New member", $"{member.Name} joined the guild.");
+        guild = g;
+        Log.Info("guild", $"persistent bot '{member.Name}' joins guild '{g.Name}' as {member.Role} ({g.Members.Count} members)");
+        return 0;
     }
 
     /// <summary>Flow 3.2, DeclineGuildInvitation (107): the invitation goes; the inviter, when it plays, gets GuildInviteDeclined {0 decliner, 1 reason}.</summary>
@@ -678,6 +723,23 @@ public sealed partial class Guilds
         _invites.Remove(character);
         if (Of(character) is not { } g) return;
         var m = g.Find(character)!;
+        m.LastSeen = UtcNow;
+        SendTo(g, PlayerUpdate(m, KindUpdate, online: false), except: character);
+        Save(g);
+    }
+
+    /// <summary>Notifies online guild members that a persistent bot entered its scheduled online session.</summary>
+    public void BotOnline(Guid character)
+    {
+        if (!Enabled || Of(character) is not { } g || g.Find(character) is not { } m) return;
+        SendTo(g, PlayerUpdate(m, KindUpdate, online: true), except: character);
+    }
+
+    /// <summary>Notifies online guild members that a persistent bot left its scheduled online session.</summary>
+    public void BotOffline(Guid character)
+    {
+        _invites.Remove(character);
+        if (!Enabled || Of(character) is not { } g || g.Find(character) is not { } m) return;
         m.LastSeen = UtcNow;
         SendTo(g, PlayerUpdate(m, KindUpdate, online: false), except: character);
         Save(g);

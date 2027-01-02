@@ -126,6 +126,11 @@ public sealed partial class BotManager(World world)
 
     private BotSocial? _social;
 
+    /// <summary>Persistent roster bots: database accounts/characters, schedules and presence.</summary>
+    public PersistentBots Persistent => _persistent ??= new PersistentBots(world, this);
+
+    private PersistentBots? _persistent;
+
     /// <summary>The bots' random numbers (seeded with World.MapSeed when that is set: the self-test).</summary>
     public Random Random => _random ??= world.MapSeed is { } seed ? new Random(seed) : new Random();
 
@@ -204,7 +209,11 @@ public sealed partial class BotManager(World world)
         set
         {
             _enabled = value;
-            if (!value) ClearAll("bots switched off", BotRefill.Now);
+            if (!value)
+            {
+                ClearAll("bots switched off", BotRefill.Now);
+                Persistent.OnDisabled();
+            }
         }
     }
 
@@ -279,6 +288,7 @@ public sealed partial class BotManager(World world)
     {
         foreach (var gone in _maps.Keys.Where(m => m.Unloaded).ToList()) Unloaded(gone); // a map dropped by another system
         Social.Update(now); // bot-social: delayed answers, city chatter
+        Persistent.Update(now);
         var enabled = Enabled;
         if (_transit.Count > 0) Travel(now); // bot-travel: the bots between two clusters arrive (or log out on the way)
         foreach (var map in world.Maps.Maps)
@@ -373,6 +383,33 @@ public sealed partial class BotManager(World world)
             if (slot.Role == BotRole.Drifter && !DriftersWanted(map)) continue; // stageL mists: Mists:DrifterNeedsRed
             if (spawned >= Options.SpawnPerPass || map.Bots.Count >= Options.MaxPerMap || _total >= Options.MaxTotal) break;
             var mapTier = map.Template!.Name.Tier ?? 0;
+            if (Persistent.ActiveMode)
+            {
+                var persistent = Persistent.PickForSlot(slot.Role, zone, mapTier, map.Cluster, slot.Identity, slot.LastIdentity);
+                if (persistent is null) continue;
+                var pTier = persistent.Record.Tier;
+                GatherProfile? pProfile = null;
+                if (slot.Role == BotRole.Gatherer && (pProfile = ProfileFor(map, pTier, persistent.Record.Resource)) is null)
+                {
+                    slot.ReadyAt = TimeSpan.MaxValue;
+                    continue;
+                }
+                var pMates = Patrols(slot.Role) ? state.Groups.GetValueOrDefault(slot.Group) : null;
+                var pExits = slot.ArriveAtExit ? ExitsOf(map, nav, pMates) : [];
+                var pDoor = pMates is null ? null : pExits.FirstOrDefault(e => PortalAt(map, e.Position) is { Slot.Link: { } l } && GroupWindow(pMates, l));
+                pDoor ??= pExits.Count > 0 ? pExits[Random.Next(pExits.Count)] : null;
+                var pArrival = pDoor is not null ? (pDoor.Arrival, pDoor.Facing, (BotPoi?)null) : ((Vector2, float, BotPoi?)?)null;
+                BotGroup? pGroup = null;
+                if (Patrols(slot.Role) && (pGroup = GroupFor(map, nav, state, slot, pArrival?.Item1)) is null) continue;
+                var pSpot = pArrival ?? (pGroup is not null ? PickStop(map, nav, pGroup) : PickSpot(map, nav, slot.Role, pProfile));
+                if (pSpot is not { } pFound) continue;
+                var (pAt, pFacing, pPoi) = pFound;
+                var pPart = slot.Role == BotRole.Patrol && Options.SupportEnabled ? pGroup?.NextPart() ?? PatrolPart.Dps : PatrolPart.Dps;
+                if (Persistent.SpawnPersistent(persistent, map, slot.Role, pAt, pFacing, slot, pPoi, pProfile, pGroup, pPart) is null) continue;
+                spawned++;
+                if (pDoor is not null && PortalAt(map, pDoor.Position) is { Slot.Link: { } pLink }) PassAs(pGroup, pLink);
+                continue;
+            }
             var tier = Factory.TierFor(zone, mapTier, Random);
             // Bot-roster: the slot's identity (kept over a respawn), else a free one of its kind with its home tier nearest; it wears its home
             // tier where the zone has that tier. None free (or the roster off): a fresh name as before.
@@ -723,6 +760,8 @@ public sealed partial class BotManager(World world)
     /// Bots:Gatherer:RedShare, else Blue, but Blue on a road (zone class Roads, stageL roads SPEC §5.6: its gankers are the patrols); or always
     /// Blue / Red.
     /// </summary>
+    internal byte GathererFlagOf(Map map) => GathererFlag(map);
+
     private byte GathererFlag(Map map) => Options.GathererFlag switch
     {
         BotGathererFlag.Blue => Pvp.Blue,
@@ -851,10 +890,55 @@ public sealed partial class BotManager(World world)
     /// unloaded), a looping emote stopped, its toggles, mount and fight dropped, a Leave to every human who knows it, off the map, its name
     /// free; its slot fills again by <paramref name="refill"/>. Nothing is saved.
     /// </summary>
+    internal void RegisterPersistentSpawn(Player bot, BotSlot? slot, int rosterIndex, BotPoi? poi, TimeSpan now)
+    {
+        _live.Add(bot.Character.Name);
+        _total++;
+        if (slot is not null)
+        {
+            slot.Bot = bot;
+            slot.Name = bot.Character.Name;
+            slot.ArriveAtExit = false;
+            if (slot.Identity != rosterIndex) Release(slot);
+            _held.Add((slot.Identity = rosterIndex).Value);
+        }
+        (bot.Bot?.Brain as CityBrain)?.Begin(poi, now);
+        bot.Visibility.Join(bot.Map!, new Vector2(bot.Character.PositionX, bot.Character.PositionY));
+        bot.Visibility.AnnounceSelf();
+        BotCombat.Eat(this, bot);
+    }
+
+    internal void DespawnWithoutLoot(Player bot, string why)
+    {
+        if (bot.Bot is { } info) info.Fight.Drop = null;
+        Despawn(bot, why, BotRefill.Now);
+    }
+
+    internal void ClearPersistentForWipe()
+    {
+        foreach (var t in _transit.Where(t => t.Bot.IsPersistentBot).ToList())
+        {
+            _transit.Remove(t);
+            Drop(t, "persistent bot wipe");
+        }
+        foreach (var bot in All.Where(b => b.IsPersistentBot).ToList())
+            DespawnWithoutLoot(bot, "persistent bot wipe");
+    }
+
+    internal void DropTravellerFor(Guid characterId, string why)
+    {
+        foreach (var t in _transit.Where(t => t.Bot.Character.Id == characterId).ToList())
+        {
+            _transit.Remove(t);
+            Drop(t, why);
+        }
+    }
+
     public void Despawn(Player bot, string why, BotRefill refill)
     {
         if (bot.Map is not { } map || bot.Bot is not { } info) return;
         if (!map.Unloaded) Rewards.Despawning(bot);
+        if (bot.IsPersistentBot) Persistent.OnDespawn(bot, why, refill);
         EndShow(bot, cancelled: true);
         StopEmote(bot);
         SpellCasts.EndToggles(bot, SpellCasts.ToggleEnd.Left);
@@ -1004,6 +1088,7 @@ public sealed partial class BotManager(World world)
     /// </summary>
     public void PutCompanion(Player bot, Map map, Vector2 at, float facing)
     {
+        if (bot.IsPersistentBot) Persistent.OnCompanionMoved(bot, map.Cluster);
         if (bot.Bot is not { } info) return;
         info.Motion.Reset();
         if (bot.Map == map)
@@ -1049,24 +1134,29 @@ public sealed partial class BotManager(World world)
     /// </summary>
     public void LoadNames() => _characterNames = ReadNames();
 
-    private HashSet<string> ReadNames() => new(world.Characters.List().Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> ReadNames()
+    {
+        var botAccounts = new HashSet<Guid>(world.Characters.Accounts().Where(a => a.IsBot).Select(a => a.Id));
+        return new HashSet<string>(world.Characters.Names().Where(c => !botAccounts.Contains(c.Account)).Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+    }
 
     /// <summary>
-    /// Whether <paramref name="name"/> is not free for a bot (case ignored): a saved character's (<see cref="LoadNames"/>, then kept by
-    /// <see cref="NameTaken"/>), a live bot's or joined human's, or one of content/bots.json ReservedNames.
+    /// Whether <paramref name="name"/> is not free for a temporary bot (case ignored): a saved human character's,
+    /// an active persistent bot's, a live bot's or joined human's, or one of content/bots.json ReservedNames.
     /// </summary>
     public bool Taken(string name)
     {
         return (_characterNames ??= ReadNames()).Contains(name) || _live.Contains(name) || Settings.ReservedNames.Contains(name)
+            || (Persistent.ActiveMode && Persistent.IsBotName(name))
             || world.Maps.Maps.Any(m => m.Players.Values.Any(p => p.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
     }
 
-    /// <summary>A player created a character named <paramref name="name"/> (posted by CharacterListHandler): a bot that carries it goes, the name is taken.</summary>
+    /// <summary>A player created a character named <paramref name="name"/> (posted by CharacterListHandler): any temporary bot carrying it goes.</summary>
     public void NameTaken(string name)
     {
         _characterNames?.Add(name);
         DropTravellers("a player created a character of its name", name);
-        foreach (var bot in All.Where(b => b.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList())
+        foreach (var bot in All.Where(b => !b.IsPersistentBot && b.Character.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList())
         {
             if (bot.Bot!.Slot is { } slot)
             {

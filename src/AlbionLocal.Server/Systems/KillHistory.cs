@@ -80,7 +80,7 @@ public sealed class KillHistory(World world)
     /// </summary>
     public KillRow? Record(Player killer, Player victim, bool knockdown, long fame, long ticks)
     {
-        if (killer.IsBot || victim.IsBot || killer == victim) return null;
+        if ((killer.IsBot && !killer.IsPersistentBot) || (victim.IsBot && !victim.IsPersistentBot) || killer == victim) return null;
         _ = Rows; // the saved rows first
         var (kip, vip) = ((int)Math.Round(Expeditions.AverageItemPower(killer)), (int)Math.Round(Expeditions.AverageItemPower(victim)));
         var details = new Details

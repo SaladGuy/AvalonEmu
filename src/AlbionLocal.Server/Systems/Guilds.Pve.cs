@@ -29,10 +29,10 @@ public sealed partial class Guilds
     // ---- levels and perks (§10.3) ----
 
     /// <summary>The level of <paramref name="g"/>: how many Guilds:Levels thresholds its experience has reached (1 at 0).</summary>
-    public int Level(Guild g) => Math.Max(1, Config.GuildLevels.Count(t => g.Xp >= t));
+    public int Level(Guild g) => Math.Max(1, Config.GuildLevels?.Count(t => g.Xp >= t) ?? 0);
 
     /// <summary>The experience the next level starts at; null at the top level.</summary>
-    public long? NextLevelXp(Guild g) => Level(g) < Config.GuildLevels.Count ? Config.GuildLevels[Level(g)] : null;
+    public long? NextLevelXp(Guild g) => Config.GuildLevels is { Count: > 0 } lv && Level(g) < lv.Count ? lv[Level(g)] : null;
 
     /// <summary>The levels of <paramref name="p"/>'s guild above 1 (the perk steps); 0 without a guild.</summary>
     private int Steps(Player p) => Of(p.Character.Id) is { } g ? Level(g) - 1 : 0;
@@ -82,9 +82,11 @@ public sealed partial class Guilds
     }
 
     /// <summary>A PvE fame gain of <paramref name="gain"/> (a7m, the perk included) by <paramref name="p"/>: Guilds:XpShare of its points to its guild.</summary>
-    public void OnFame(Player p, long gain)
+    public void OnFame(Player p, long gain) => OnFameById(p.Character.Id, gain);
+
+    public void OnFameById(Guid characterId, long gain)
     {
-        if (Config.GuildXpShare > 0 && gain > 0 && Of(p.Character.Id) is { } g) AddXp(g, gain / 10000.0 * Config.GuildXpShare);
+        if (Config.GuildXpShare > 0 && gain > 0 && Of(characterId) is { } g) AddXp(g, gain / 10000.0 * Config.GuildXpShare);
     }
 
     // ---- shared hunting and the account (§10.4, §10.5) ----

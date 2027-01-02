@@ -768,9 +768,38 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         );
         CREATE INDEX IF NOT EXISTS guild_access_logs_tab ON guild_access_logs (tab, at);
         """,
+        // Persistent roster bots: per-bot metadata and global seed/suspension state (accounts.is_bot is added idempotently in Migrate).
+        """
+        CREATE TABLE IF NOT EXISTS persistent_bots (
+            character       TEXT PRIMARY KEY REFERENCES characters (id) ON DELETE CASCADE,
+            roster_index    INTEGER NOT NULL UNIQUE,
+            kind            INTEGER NOT NULL,
+            tier            INTEGER NOT NULL,
+            look_seed       INTEGER NOT NULL,
+            gear_seed       INTEGER NOT NULL,
+            resource        TEXT,
+            patrol_part     INTEGER NOT NULL DEFAULT 0,
+            elite           INTEGER NOT NULL DEFAULT 0,
+            home_city       TEXT,
+            last_login      INTEGER NOT NULL DEFAULT 0,
+            respawn_at      INTEGER NOT NULL DEFAULT 0,
+            player_kills    INTEGER NOT NULL DEFAULT 0,
+            deaths          INTEGER NOT NULL DEFAULT 0,
+            knockdowns      INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS persistent_bot_state (
+            id              INTEGER PRIMARY KEY CHECK (id = 1),
+            seed            INTEGER NOT NULL,
+            suspended       INTEGER NOT NULL DEFAULT 0
+        );
+        """,
     ];
 
-    private const string AccountColumns = "id, level, name, display_name, password, failed_logins, locked_until, banned_until, ban_reason, created";
+    private const string AccountColumns = "id, level, name, display_name, password, failed_logins, locked_until, banned_until, ban_reason, created, is_bot";
+
+    private static readonly string CharacterSelectColumns = string.Join(", ", CharacterColumns.Split(", ").Select(c => "c." + c.Trim()));
+
+    public string DatabasePath { get; }
 
     private const string CharacterColumns =
         "id, name, template, appearance, customization, clothes, cluster, position_x, position_y, created, equipment_container, inventory_container, "
@@ -797,7 +826,8 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     /// an existing local account keeps its stored level.</param>
     public SqliteCharacterRepository(string path, AccountLevel localLevel = AccountLevel.Admin)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        DatabasePath = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
         _db = Open(path);
         // A failed start (a migration step refused) closes the file again: otherwise the open connection outlives the exception and, on
         // Windows, keeps the file locked (a caller's cleanup then fails with an IOException that hides the real error).
@@ -944,9 +974,35 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
         }
     }
 
+    public IReadOnlyList<Character> RankingCharacters()
+    {
+        lock (_sync)
+        {
+            var list = new List<Character>();
+            using var cmd = Command("SELECT id, name, fame, template, avatar_ring, faction, appearance, goals FROM characters", null);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var goalsRaw = r.IsDBNull(7) ? null : r.GetString(7);
+                list.Add(new Character
+                {
+                    Id = Guid.Parse(r.GetString(0)),
+                    Name = r.GetString(1),
+                    Fame = r.GetInt64(2),
+                    Template = r.GetInt32(3),
+                    AvatarRing = r.GetInt32(4),
+                    Faction = (byte)r.GetInt32(5),
+                    Appearance = (byte)r.GetInt32(6),
+                    Goals = string.IsNullOrEmpty(goalsRaw) ? null : JsonSerializer.Deserialize<GoalLog>(goalsRaw),
+                });
+            }
+            return list;
+        }
+    }
+
     public IReadOnlyList<Character> List()
     {
-        lock (_sync) return Query($"SELECT {CharacterColumns}, account FROM characters ORDER BY rowid");
+        lock (_sync) return Query($"SELECT {CharacterSelectColumns}, c.account, a.is_bot FROM characters c JOIN accounts a ON a.id = c.account ORDER BY c.rowid");
     }
 
     public IReadOnlyList<FactionRow> FactionRows()
@@ -1021,17 +1077,17 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
 
     public IReadOnlyList<Character> List(Guid account)
     {
-        lock (_sync) return Query($"SELECT {CharacterColumns}, account FROM characters WHERE account = $account ORDER BY rowid", ("$account", account.ToString()));
+        lock (_sync) return Query($"SELECT {CharacterSelectColumns}, c.account, a.is_bot FROM characters c JOIN accounts a ON a.id = c.account WHERE c.account = $account ORDER BY c.rowid", ("$account", account.ToString()));
     }
 
     public Character? Find(Guid id)
     {
-        lock (_sync) return Query($"SELECT {CharacterColumns}, account FROM characters WHERE id = $id", ("$id", id.ToString())).FirstOrDefault();
+        lock (_sync) return Query($"SELECT {CharacterSelectColumns}, c.account, a.is_bot FROM characters c JOIN accounts a ON a.id = c.account WHERE c.id = $id", ("$id", id.ToString())).FirstOrDefault();
     }
 
     public Character? Find(string name)
     {
-        lock (_sync) return Query($"SELECT {CharacterColumns}, account FROM characters WHERE name = $name", ("$name", name)).FirstOrDefault();
+        lock (_sync) return Query($"SELECT {CharacterSelectColumns}, c.account, a.is_bot FROM characters c JOIN accounts a ON a.id = c.account WHERE c.name = $name", ("$name", name)).FirstOrDefault();
     }
 
     public bool Create(Character c) => Import([c]) == 1;
@@ -1221,15 +1277,29 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     }
 
     /// <summary>Runs the schema steps the file has not had yet, each with its version bump in one transaction.</summary>
+    private bool HasColumn(string table, string column, SqliteTransaction tx)
+    {
+        using var cmd = Command($"PRAGMA table_info({table})", tx);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            if (string.Equals(r.GetString(1), column, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
     private void Migrate(string path)
     {
         using var get = Command("PRAGMA user_version", null);
         var version = Convert.ToInt32(get.ExecuteScalar());
         if (version > Migrations.Length)
             throw new InvalidDataException($"{path}: schema version {version} is newer than this server's ({Migrations.Length})");
+        if (version > 0 && version < Migrations.Length && !string.Equals(path, ":memory:", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+            PreMigrationBackup(path, version, Migrations.Length);
         for (; version < Migrations.Length; version++)
         {
             using var tx = Begin();
+            if (version + 1 == 58 && !HasColumn("accounts", "is_bot", tx))
+                using (var col = Command("ALTER TABLE accounts ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0 CHECK (is_bot IN (0, 1))", tx))
+                    col.ExecuteNonQuery();
             using (var step = Command(Migrations[version], tx)) step.ExecuteNonQuery();
             using (var set = Command($"PRAGMA user_version = {version + 1}", tx)) set.ExecuteNonQuery();
             tx.Commit();
@@ -1363,7 +1433,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
             list.Add(new Account(Guid.Parse(r.GetString(0)), (AccountLevel)r.GetInt32(1))
             {
                 Name = Text(2), DisplayName = Text(3), PasswordHash = Text(4), FailedLogins = r.GetInt32(5), LockedUntil = Time(6),
-                BannedUntil = Time(7), BanReason = r.GetString(8), Created = new DateTime(r.GetInt64(9), DateTimeKind.Utc),
+                BannedUntil = Time(7), BanReason = r.GetString(8), Created = new DateTime(r.GetInt64(9), DateTimeKind.Utc), IsBot = r.GetInt32(10) != 0,
             });
         return list;
     }
@@ -1372,6 +1442,20 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
     /// After schema step v5: SQLite's lower() lowers ASCII only, so a login key with other letters is lowered here
     /// (<see cref="Account.KeyOf"/>); one that would then clash with another account's stays as it was, with a warning.
     /// </summary>
+    /// <summary>Takes a consistent VACUUM INTO backup before applying schema migrations to an existing database.</summary>
+    private void PreMigrationBackup(string path, int fromVersion, int toVersion)
+    {
+        var dir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "backups");
+        Directory.CreateDirectory(dir);
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var backupPath = Path.Combine(dir, $"pre-migration-v{fromVersion}-to-v{toVersion}-{stamp}.db");
+        for (var n = 2; File.Exists(backupPath); n++)
+            backupPath = Path.Combine(dir, $"pre-migration-v{fromVersion}-to-v{toVersion}-{stamp}-{n}.db");
+        using var cmd = Command("VACUUM INTO $path", null, ("$path", backupPath));
+        cmd.ExecuteNonQuery();
+        Log.Info("db", $"pre-migration backup written to {backupPath}");
+    }
+
     private void NormalizeNames()
     {
         var names = new List<(string Id, string Name)>();
@@ -1459,6 +1543,7 @@ public sealed partial class SqliteCharacterRepository : IGameRepository
                     Statement = r.GetString(54),
                     TownPortalBlock = (byte)r.GetInt32(55),
                     Account = Guid.Parse(r.GetString(56)),
+                    IsBotAccount = r.GetInt32(57) != 0,
 
                 });
             }

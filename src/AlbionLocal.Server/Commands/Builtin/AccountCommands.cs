@@ -25,8 +25,11 @@ public static class AccountCommands
                 notes.Add($"banned {(banned == DateTime.MaxValue ? "for good" : $"until {banned:u}")}{(a.BanReason.Length > 0 ? $" ({a.BanReason})" : "")}");
             return $"'{a.Shown}' {a.Id}: {string.Join(", ", notes)}";
         }
-        var accounts = repo.Accounts();
-        ctx.Reply($"{accounts.Count} account(s):\n" + string.Join("\n", accounts.Select(Line)));
+        var all = repo.Accounts();
+        var humans = all.Where(a => !a.IsBot).ToList();
+        var bots = all.Count - humans.Count;
+        var summary = $"{humans.Count} account(s)" + (bots > 0 ? $" (+{bots} persistent bot account(s); use 'bot status' to inspect)" : "");
+        ctx.Reply(humans.Count == 0 ? summary : $"{summary}:\n" + string.Join("\n", humans.Select(Line)));
     }
 
     [Command("account create", ConsoleOnly = true, Help = "a new empty account (password: 8-72 ASCII characters, no space at either end)")]
@@ -90,8 +93,12 @@ public static class AccountCommands
             : $"{account} deleted with its {count} character(s)");
     }
 
-    private static Account Named(CommandContext ctx, string name) =>
-        ctx.World.Characters.FindAccount(name) ?? throw new CommandError($"no account '{name.Trim()}' (.account list)");
+    private static Account Named(CommandContext ctx, string name)
+    {
+        var account = ctx.World.Characters.FindAccount(name) ?? throw new CommandError($"no account '{name.Trim()}' (.account list)");
+        if (account.IsBot) throw new CommandError($"{account} is a persistent bot account; manage it with 'bot status', 'bot reset' or 'bot wipe'");
+        return account;
+    }
 
     private static void CheckPassword(string password, string name)
     {
