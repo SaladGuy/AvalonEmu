@@ -7,7 +7,7 @@ namespace AlbionLocal.Server.Network;
 /// <summary>
 /// The arena operations (analysis/work/stageN/arena/SPEC.md §1.1): the arena agency's register (281), the queue's cancel (283), the leave
 /// (284), the ready popup's accept (285) and decline (286). The state and the rules are in <see cref="Arenas"/>. The group invite (282),
-/// the custom matches (289) and the crystal entering lock (287/288) are answered without effect.
+/// and the custom matches (289) are answered without effect. The ready popup's Ready channel (287/288) accepts the ready check.
 /// </summary>
 public sealed partial class WorldSession
 {
@@ -51,6 +51,31 @@ public sealed partial class WorldSession
     [Handles(OperationCodes.JoinArenaMatch, Status = SessionStatus.InWorld)]
     private AlbionResponse? JoinArenaMatch(JoinArenaMatchRequest req) =>
         new GenericResponse { ReturnCode = Player is { } player && world.Arenas.Accept(player) ? (short)0 : (short)1 };
+
+    /// <summary>
+    /// EnteringArenaStart (287, r7 {0 the client's GameTimeStamp}; no response class): the ready popup's Ready, a channel like the
+    /// expedition's Join. No response (as for a channel start); the channel ends after 10 s with EnteringArenaCancel 269 {1: true} and the
+    /// accept. Without a ready check: EnteringArenaCancel 269 {1: false}, so the client's channel ends.
+    /// </summary>
+    [Handles(OperationCodes.EnteringArenaStart, Status = SessionStatus.InWorld)]
+    private AlbionResponse? EnteringArenaStart(EnteringArenaStartRequest req)
+    {
+        if (Player is not { } player) return null;
+        if (!world.Arenas.StartEntering(player))
+        {
+            Log.Info(Name, $"'{player.Character.Name}' Ready channel without an arena ready check");
+            player.SendAround(new EnteringArenaCancelEvent { ddn = player.Id, b5h = false });
+        }
+        return null;
+    }
+
+    /// <summary>EnteringArenaCancel (288, r6 {0 the client's GameTimeStamp}; no response class): the Ready channel was interrupted on the client.</summary>
+    [Handles(OperationCodes.EnteringArenaCancel, Status = SessionStatus.InWorld)]
+    private AlbionResponse? EnteringArenaCancel(EnteringArenaCancelRequest req)
+    {
+        if (Player is { } player) world.Arenas.CancelEntering(player, "cancelled by the client");
+        return null;
+    }
 
     /// <summary>DeclineArenaInvitation (rp, no keys): the ready check (or the queue) declined. RC 0.</summary>
     [Handles(OperationCodes.DeclineArenaInvitation, Status = SessionStatus.InWorld)]

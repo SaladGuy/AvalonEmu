@@ -28,6 +28,7 @@ public static class ArenaTest
         ("arena: a duel won moves the duel ladder (saved), .ladder and .rating, a 3-player tournament (a bye, a duel decides, the final)", Ladder),
         ("arena: without bots (official, or Arena:Bots on but Bots:Enabled off) a lone registration never gets a match against empty slots", NoBots),
         ("arena: Bots:World:Enabled false with Bots:Arena:Enabled: no city bots, but a lone 1v1 gets a bot opponent; Bots:Arena:Enabled false: none", BotsWithoutWorld),
+        ("arena: the ready popup's Ready channel (EnteringArenaStart 287) accepts after 10 s (EnteringArenaCancel 269 true), a cancelled channel does not; a lone player with bots enters the arena", ReadyChannel),
         ("arena: a way back left by a dungeon goes on arrival in a city and does not block registration (PR #81); islands are no instance to come back from", StaleReturn),
     ];
 
@@ -276,6 +277,59 @@ public static class ArenaTest
         Check(first.SequenceEqual([(dee.Character.Id, (Guid?)null), (eve.Character.Id, cid.Character.Id)]) && second && !t.Running
               && eve.Session is not null,
               $"round 1: Dee (bye), Eve vs Cid; Eve's duel win makes round 2 Dee vs Eve; .tournament win Eve ends it (running {t.Running})");
+        Cleanup(world, characters, dir);
+    }
+
+    private static void ReadyChannel()
+    {
+        var config = ServerConfig.PveDefaults with { Arena = ServerConfig.PveDefaults.Arena with { Bots = true, BotWaitSeconds = 1 } };
+        var (world, clock, dir, characters) = NewWorld(config);
+        void Tick(double seconds)
+        {
+            for (var i = 0; i < Math.Ceiling(seconds); i++)
+            {
+                clock.Advance(TimeSpan.FromSeconds(Math.Min(1, seconds - i)));
+                lock (world.Sync) world.Update();
+            }
+        }
+        List<EventData> Ends(FakePeer on) => [.. on.Events.Where(e => Code(e) == (int)EventCodes.EnteringArenaCancel)];
+        world.Bots.Nav.Preload(Store.Get("ARENA-STANDARD"));
+        var hero = Hero(characters, "Solo", 5);
+        var (session, peer, _) = Join(world, hero.Id);
+
+        // Queue for the client's category 1, alone: bots fill in, the ready check (267 status 7).
+        var r = Call(world, session, peer, new ArenaRegisterRequest { bo = 1, bp = 1, bq = false, br = [], bs = -1, bt = -1 });
+        Tick(3);
+        var m = world.Arenas.Matches.SingleOrDefault();
+        Check(r.ReturnCode == 0 && m is { State: ArenaState.ReadyCheck } && Statuses(peer).Last() == Arenas.StatusReady,
+              $"a lone player queued (RC {r.ReturnCode}) gets a match with bots: ready check ({m?.State}) {string.Join(",", Statuses(peer))}");
+
+        // Ready, then the client interrupts the channel: 269 {1: false}, still in the ready check.
+        var answered = peer.Responses.Count;
+        Call(world, session, peer, new EnteringArenaStartRequest { wf = world.GameNow });
+        var silent = peer.Responses.Count == answered;
+        var started = m!.Entering.ContainsKey(hero.Id);
+        Call(world, session, peer, new EnteringArenaCancelRequest { wf = world.GameNow });
+        Check(silent && started && m.Entering.Count == 0 && m.State == ArenaState.ReadyCheck && !m.Accepted.Contains(hero.Id)
+              && Ends(peer) is [var c] && c.Parameters.GetValueOrDefault((byte)1) is null or false,
+              $"Ready starts the channel without a response ({silent}), the client's cancel ends it (269 false) and the ready check stays open ({m.State})");
+
+        // Ready again: nothing before 10 s; then 269 {1: true}, accepted, and the push into the arena.
+        Call(world, session, peer, new EnteringArenaStartRequest { wf = world.GameNow });
+        Tick(9);
+        var early = m.State == ArenaState.ReadyCheck && Ends(peer).Count == 1;
+        var before = peer.Responses.Count;
+        Tick(1.5);
+        var push = peer.Responses.Skip(before).FirstOrDefault(x => x.Parameters.GetValueOrDefault((byte)0) is string s0 && s0 == m.Id);
+        Check(early && Ends(peer) is [_, var done] && done.Parameters.GetValueOrDefault((byte)1) is true && m.Accepted.Contains(hero.Id)
+              && m.State != ArenaState.ReadyCheck && push is not null && session.Status == SessionStatus.Transferring,
+              $"the channel ends after 10 s: 269 true, accepted, the push into {m.Id} ({m.State}, {session.Status})");
+
+        // Arrival: the match runs (countdown) with bots on both sides.
+        var (session2, _, join) = Join(world, hero.Id);
+        Tick(1);
+        Check(join.a8i == m.Id && m.State is ArenaState.Countdown or ArenaState.Fight && m.Bots.Count > 0,
+              $"arrived in the arena ({join.a8i}), the match runs ({m.State}) with {m.Bots.Count} bot(s)");
         Cleanup(world, characters, dir);
     }
 }
