@@ -213,7 +213,14 @@ public static partial class MarketTradersTest
         Check(menu.dx5!.Length>1 && menu.dx7!.Length==menu.dx5.Length,"categories");
         var category=Wire<GetShopTilesForCategoryResponse>(t.Call(new GetShopTilesForCategoryRequest{o0=1}));
         var tile=Wire<ShopTileUpdateEvent>(Event(t,EventCodes.ShopTileUpdate));
-        Check(category.a4l is [1] && tile.dw3==1 && tile.dw6==1 && tile.dxk==0 && tile.dxd is [Sword] && tile.dxe is [1] && tile.dxb!.EndsWith("/shop/img/1.png") && tile.dxc==tile.dxb && tile.dxv is [1],"only installed offers with full-column layout and image url");
+        Check(category.a4l is [1] && tile.dw3==1 && tile.dw6==1 && tile.dxk==0 && tile.dxd is [Sword] && tile.dxe is [1] && tile.dxb!.EndsWith("/shop/img/1.png") && tile.dxc==tile.dxb,"only installed offers with full-column layout and image url");
+        Check(tile.dxv is [] && tile.dxw is [] && tile.dxu=="" && tile.dxs!.EndsWith("/shop?offer=1"),"tile keeps the checkout option lists empty and links to its own offer");
+        t.Peer.Events.Clear();
+        t.Call(new GetShopTilesForCategoryRequest{o0=0});
+        var featuredTiles=t.Peer.Events.Where(e=>Convert.ToInt32(e.Parameters[ReservedKeys.EventCode])==(int)EventCodes.ShopTileUpdate)
+            .Select(e=>Wire<ShopTileUpdateEvent>(e)).ToArray();
+        Check(featuredTiles.Length>1 && featuredTiles.Select(x=>x.dw3).Distinct().Count()==featuredTiles.Length
+            && featuredTiles.All(x=>x.dxs!.EndsWith($"/shop?offer={x.dw3}") && x.dw7==LocalStore.Find(t.W,x.dw3)!.Title),"each tile links to its own offer");
         Check(!LocalStore.Buy(t.P,1,out _) && t.P.Inventory.Bag.Count==3,"no free purchase");
         c.Gold=240*U;
         Check(!LocalStore.Buy(t.P,999,out _) && LocalStore.Buy(t.P,1,out _) && c.Gold==234*U && t.P.Inventory.Bag[3]!.Quality==3,"one correct delivery and charge");
@@ -287,6 +294,11 @@ public static partial class MarketTradersTest
             var bytes=imgResp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
             Check(imgResp.IsSuccessStatusCode && imgResp.Content.Headers.ContentType?.MediaType=="image/png" && bytes.Length>100 && bytes[0]==0x89 && bytes[1]==0x50 && bytes[2]==0x4E && bytes[3]==0x47,"shop card png served");
         }
+        using (var shopResp=Drive(http.GetAsync("/shop")))
+            Check(shopResp.Headers.TryGetValues("Content-Security-Policy",out var csp) && csp.Any(v=>v.Contains("img-src 'self'")),"shop page CSP allows its own images");
+        var offerPage=Catalog("/shop?offer=1");
+        Check(offerPage.Contains("id='selected'") && offerPage.Contains("Vanguard sword") && !offerPage.Contains("shop/confirm") && c.Gold==240*U,"offer link opens on that offer without buying");
+        Check(!Catalog("/shop?offer=99999").Contains("id='selected'"),"unknown offer link shows the plain catalog");
         using (var missingImg=Drive(http.GetAsync("/shop/img/99999.png")))
             Check(missingImg.StatusCode==HttpStatusCode.NotFound,"unknown shop image returns 404");
         var url=Wire<GetShopPurchaseUrlResponse>(t.Call(new GetShopPurchaseUrlRequest{oy=1})).a4j!;

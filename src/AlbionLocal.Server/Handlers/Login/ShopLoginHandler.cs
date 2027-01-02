@@ -38,6 +38,7 @@ public sealed partial class LoginSession
     [Handles(OperationCodes.GetShopPurchaseUrl, Status = SessionStatus.Authed)]
     private GetShopPurchaseUrlResponse ShopLink(GetShopPurchaseUrlRequest r)
     {
+        Log.Info(Name, $"shop purchase url: offer={r.oy} product={r.oz}");
         if (World is not { } w || !LocalStore.Enabled(w)) return new() { a4j = "", ReturnCode = 1 };
         if (ActiveGameSession() is { } game) return game.IssueCheckoutUrl(r.oy);
         // No in-world session yet (character select): still point at the read-only local catalog.

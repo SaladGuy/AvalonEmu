@@ -60,7 +60,8 @@ public sealed partial class WorldSession
             var o = offers[i];
             var cost = $"{o.Gold:N0} Gold";
             string imgUrl = localBase is not null ? $"{localBase}/shop/img/{o.Id}.png" : "";
-            string shopUrl = localBase is not null ? $"{localBase}/shop" : "";
+            // Per-tile link to the local site, naming this offer so the page can open on it.
+            string shopUrl = localBase is not null ? $"{localBase}/shop?offer={o.Id}" : "";
             string info = $"{o.Detail}\nPrice: {cost}\nChat command: .shop buy {o.Id}";
             events[i] = (ShopTileUpdateEvent)new ShopTileUpdateEvent
             {
@@ -71,9 +72,10 @@ public sealed partial class WorldSession
                 dxf = true, dxg = false, dxh = o.Gold, dxi = o.Gold, dxj = "Gold", dxk = 0, dxl = o.Id,
                 dxm = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks,
                 dxn = new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks,
+                // dxu, dxv and dxw stay empty, as they were when the detail view showed the clicked tile's own title.
                 dxp = o.Title, dxq = o.Detail, dxr = cost, dxs = shopUrl,
-                dxt = imgUrl.Length > 0 ? [imgUrl] : [], dxu = $"local-{o.Id}",
-                dxv = [o.Id], dxw = [true], dxx = [], dxy = [], dxz = [], dx0 = [], dx1 = true
+                dxt = imgUrl.Length > 0 ? [imgUrl] : [], dxu = "",
+                dxv = [], dxw = [], dxx = [], dxy = [], dxz = [], dx0 = [], dx1 = true
             }.FillEmpty();
         }
         var resp = new GetShopTilesForCategoryResponse

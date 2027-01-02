@@ -56,7 +56,14 @@ public sealed partial class WebPanel
                 }
                 else note=$"{player.Character.Name}  /  {player.Character.Gold/Pricing.A7m:N0} gold available";
             }
-            return new WebResponse(200,RenderStore(_world,chosen,token,note));
+            // Without a checkout ticket, ?offer=<id> opens the page on the tile that was clicked in game.
+            if (chosen==0 && token.Length==0 && int.TryParse(request.Q("offer"),out int wanted) && LocalStore.Find(_world,wanted) is not null)
+                chosen=wanted;
+            return new WebResponse(200,RenderStore(_world,chosen,token,note))
+            {
+                // The panel default CSP (default-src 'none') blocks images, which showed every card as a broken image.
+                ContentSecurityPolicy = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+            };
         });
     }
 
@@ -65,7 +72,12 @@ public sealed partial class WebPanel
         var b=new StringBuilder(StoreTop);
         if (message.Length>0) b.Append($"<div class=note>{WebUtility.HtmlEncode(message)}</div>");
         if (LocalStore.Find(w,selected) is {} item)
-            b.Append($"<form method=post action='/shop/confirm'><input type=hidden name=ticket value='{token}'><div><h2>{item.Title}</h2><p>{item.Detail}</p></div><button>Confirm for {item.Gold} gold</button><a href='/shop'>Cancel</a></form>");
+        {
+            if (token.Length>0)
+                b.Append($"<form method=post action='/shop/confirm'><input type=hidden name=ticket value='{token}'><div><h2>{item.Title}</h2><p>{item.Detail}</p></div><button>Confirm for {item.Gold} gold</button><a href='/shop'>Cancel</a></form>");
+            else
+                b.Append($"<div class=note id='selected'><h2>{WebUtility.HtmlEncode(item.Title)}</h2><p>{WebUtility.HtmlEncode(item.Detail)}</p><p>{item.Gold} gold &nbsp; / &nbsp; buy in game chat:</p><code>.shop buy {item.Id}</code></div>");
+        }
         b.Append("<nav>");
         for (int i=1;i<LocalStore.Categories.Length;i++)
             if (LocalStore.Catalog(w,i).Any())
