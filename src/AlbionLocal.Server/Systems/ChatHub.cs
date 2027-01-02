@@ -342,6 +342,26 @@ public sealed class ChatHub
         var text = (raw ?? "").Trim();
         var name = (target ?? "").Trim();
         var to = _sessions.Values.FirstOrDefault(x => x.Active && string.Equals(x.CharacterName, name, StringComparison.OrdinalIgnoreCase));
+        // Persistent bots: online bots take whispers (even when not visible on a map); offline bots return PlayerNotOnline.
+        if (to is null && world.Bots.Persistent.ActiveMode && world.Bots.Persistent.FindByName(name) is { } pbot)
+        {
+            if (!pbot.LogicalOnline)
+            {
+                Log.Info("chat", $"'{senderName}' whispers to offline persistent bot '{pbot.Name}': not online");
+                return PlayerNotOnline;
+            }
+            if (Config.ChatWhisperCooldownMs > 0)
+            {
+                var now = world.Clock.Now;
+                if (_lastWhisper.TryGetValue(sender, out var last) && now - last < TimeSpan.FromMilliseconds(Config.ChatWhisperCooldownMs)) return WhisperCooldown;
+                _lastWhisper[sender] = now;
+            }
+            if (text.Length == 0) return 0;
+            if (world.Social.Muted(pbot.Record.CharacterId, sender)) return 0;
+            Log.Info("chat", $"'{senderName}' whispers to persistent bot '{pbot.Name}'");
+            world.Bots.Social.WhisperedPersistent(sender, senderName, pbot.Record.CharacterId, pbot.Name);
+            return 0;
+        }
         // Bot-social (Bots:Social:Enabled): a world bot of that name takes the whisper (RC 0, the cooldown as for a player) and may answer later.
         if (to is null && world.Bots.Social.Find(Guid.Empty, name) is { } bot)
         {

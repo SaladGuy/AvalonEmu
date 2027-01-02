@@ -249,6 +249,25 @@ public sealed class GuildGoals(World world)
         CountFame(g, "craftfame", gain);
     }
 
+    /// <summary>Records guild fame stats for a persistent bot without requiring a live map Player.</summary>
+    public void OnBotFame(Guid characterId, long gain, FameSource source, bool pvp)
+    {
+        if (gain <= 0 || world.Guilds.Of(characterId) is not { } g) return;
+        var stat = pvp ? GuildMemberLog.PvpFame : source switch
+        {
+            FameSource.Kill => GuildMemberLog.PveFame,
+            FameSource.Harvest or FameSource.Fishing or FameSource.Farm => GuildMemberLog.GatheringFame,
+            FameSource.Craft => GuildMemberLog.CraftingFame,
+            _ => -1,
+        };
+        if (stat >= 0) AddStat(g, characterId, stat, gain);
+        if (!pvp && source == FameSource.Craft)
+        {
+            AddChallengeShare(g, characterId, gain / 10000.0 * CraftFactor);
+            CountFame(g, "craftfame", gain);
+        }
+    }
+
     /// <summary>
     /// A mob killed by <paramref name="killer"/> with <paramref name="credited"/> sharing it: killmobs for each member of a guild among them
     /// (the mob's tier), bosses once per guild, dungeons once per guild and random dungeon run (a boss or miniboss on any of its floors:

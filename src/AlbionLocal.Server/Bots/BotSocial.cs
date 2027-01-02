@@ -163,6 +163,42 @@ public sealed class BotSocial(World world, BotManager bots)
     /// sender in <see cref="WhisperCooldown"/>, a ChatWhisper 75 {0 the bot, 3 a Chat.Whisper line, 4 role 0} to the sender's chat connection
     /// after Bots:Social:ReplyDelaySeconds.
     /// </summary>
+    /// <summary>Schedules auto-accept of a guild invitation for a persistent bot after the natural reply delay.</summary>
+    public void GuildInvited(Guid botId, string botName, Player inviter)
+    {
+        Later(ReplyDelay(), () =>
+        {
+            if (!world.Bots.Persistent.ActiveMode || !world.Bots.Persistent.IsOnline(botId)) return;
+            world.Guilds.AcceptForBot(botId, botName, out _);
+        });
+    }
+
+    /// <summary>Schedules auto-accept of a stored friend request for an online persistent bot after the natural reply delay.</summary>
+    public void PersistentFriendInvited(Guid from, Guid botId)
+    {
+        Later(ReplyDelay(), () =>
+        {
+            if (!world.Bots.Persistent.ActiveMode || !world.Bots.Persistent.IsOnline(botId)) return;
+            world.Social.AnswerForBot(botId, from, accept: true);
+        });
+    }
+
+    /// <summary>Schedules a canned whisper reply from an online persistent bot (verifying it still exists and is online when replying).</summary>
+    public void WhisperedPersistent(Guid sender, string senderName, Guid botId, string botName)
+    {
+        var key = (botId, sender);
+        if (_whispered.TryGetValue(key, out var last) && Now - last < WhisperCooldown) return;
+        _whispered[key] = Now;
+        if (Random.NextDouble() >= Options.WhisperReplyChance || Pick(bots.Settings.WhisperLines) is not { } line) return;
+        Later(ReplyDelay(), () =>
+        {
+            if (!world.Bots.Persistent.ActiveMode || !world.Bots.Persistent.IsOnline(botId)) return;
+            if (world.Chat.SessionOf(sender) is not { Active: true } s) return;
+            s.Send(new ChatWhisperEvent { bxv = botName, bxy = line, Extra = new() { [4] = (byte)0 } });
+            Log.Info("bots", $"persistent bot '{botName}' answers the whisper of '{senderName}'");
+        });
+    }
+
     public void Whispered(Guid sender, string senderName, Player bot)
     {
         var key = (bot.Character.Id, sender);

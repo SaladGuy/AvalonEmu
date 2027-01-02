@@ -1088,6 +1088,7 @@ public sealed partial class BotManager(World world)
     /// </summary>
     public void PutCompanion(Player bot, Map map, Vector2 at, float facing)
     {
+        if (bot.IsPersistentBot) Persistent.OnCompanionMoved(bot, map.Cluster);
         if (bot.Bot is not { } info) return;
         info.Motion.Reset();
         if (bot.Map == map)
