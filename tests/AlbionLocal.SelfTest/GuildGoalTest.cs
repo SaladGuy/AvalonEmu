@@ -188,6 +188,18 @@ public static class GuildGoalTest
         Check(after is { IsClient: false, Key: "LOCAL@0" } && after.Start == s34!.End && after.End == s34.End.AddDays(28) && after.Levels.Count == 99
               && Europe.Current(s34.End.AddDays(29), 28).Key == "LOCAL@1" && GvgSeasonData.Fallback.Current(Saturday, 28) is { IsClient: false },
               "2026-11-10: the local season LOCAL@0 from SEASON_34's end, 28 days, its table; without data local seasons only");
+        var length = s34!.End - s34.Start;
+        var today = new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        var rolled = Europe.Current(today, 28, rollover: true);
+        var rolledNext = Europe.Current(s34.Start + length * 3 + TimeSpan.FromHours(1), 28, rollover: true);
+        Check(rolled is { Index: 11, IsClient: true } && rolled.Key.StartsWith("GVG_SEASON_34@", StringComparison.Ordinal)
+              && rolled.Start < today && today < rolled.End && rolled.End - rolled.Start == length
+              && (rolled.Start - s34.Start).Ticks % length.Ticks == 0 && rolled.Levels.SequenceEqual(s34.Levels) && rolled.Might == s34.Might
+              && rolledNext.Key == "GVG_SEASON_34@3" && Europe.ByKey(rolled.Key, 28) is { Index: 11 } back && back.Start == rolled.Start
+              && Europe.Current(today, 28, rollover: true) is { Key: var k1 } && k1 == rolled.Key
+              && Europe.Current(Saturday, 28, rollover: true) is { Key: "GVG_SEASON_34" }
+              && Europe.Current(today, 28) is { IsClient: false } && GvgSeasonData.Fallback.Current(today, 28, rollover: true) is { IsClient: false },
+              $"rollover: after SEASON_34 the last season repeats with index 11 and shifted dates around now (got {rolled.Key} {rolled.Start:u} to {rolled.End:u})");
         Check(GuildGoals.TwoDigits(1234) == 1200 && GuildGoals.TwoDigits(87.4) == 87 && GuildGoals.TwoDigits(0.3) == 1 && GuildGoals.TwoDigits(522.3) == 520,
               "targets: two significant digits, at least 1");
         var pveMight = s34!.MightCategory("PVE");
@@ -442,8 +454,8 @@ public static class GuildGoalTest
         Check(st is { Closed: true, Points: 7_500 } && g.SilverA7m - silver == 1_000_000 * 10000L && shards == 20
               && done.ContainsKey("JOURNAL_GUILD_GUILD_SEASON_BRONZE_BRACKET") && done.ContainsKey("JOURNAL_GUILD_GUILD_SEASON_IRON_BRACKET")
               && !done.ContainsKey("JOURNAL_GUILD_GUILD_SEASON_SILVER_BRACKET") && g.Progress.Owed.Keys.SequenceEqual([b.Player.Character.Id])
-              && w.GuildGoals.Season is { IsClient: false, Key: "LOCAL@0" } && GuildGoals.Peek(g, w.GuildGoals.Season) is null,
-              $"SEASON_34 ended at 7500 points: bronze, 1 M silver into the account, A (in game) 20 T4 shards and the iron and bronze journal rewards, B owed; LOCAL@0 at 0 (got {shards} shards)");
+              && w.GuildGoals.Season is { IsClient: true, Index: 11 } rolled && rolled.Key.StartsWith("GVG_SEASON_34@", StringComparison.Ordinal) && GuildGoals.Peek(g, w.GuildGoals.Season) is null,
+              $"SEASON_34 ended at 7500 points: bronze, 1 M silver into the account, A (in game) 20 T4 shards and the iron and bronze journal rewards, B owed; the repeated SEASON_34 at 0 (got {shards} shards)");
         lock (w.Sync) w.GuildGoals.CloseSeason(season.Key);
         Check(g.SilverA7m - silver == 1_000_000 * 10000L && g.Progress.Owed.Count == 1, "closing it again pays nothing");
         string? key;
@@ -454,10 +466,10 @@ public static class GuildGoalTest
         }
         var local = w.GuildGoals.Season;
         var paid = local.BracketOf(7_480) is { } lb ? w.Goals.Guild.BracketSilver.GetValueOrDefault(lb.Name) : 0;
-        Check(key == "LOCAL@0#1" && g.Progress.Seasons.Single(x => x.Season == key).Closed && GuildGoals.Peek(g, local) is null && paid > 0
+        Check(key == $"{w.GuildGoals.Season.Key}#1" && g.Progress.Seasons.Single(x => x.Season == key).Closed && GuildGoals.Peek(g, local) is null && paid > 0
               && g.SilverA7m - silver == (1_000_000 + paid) * 10000L && g.Progress.Owed.Count == 1
               && a.Player.Inventory.Bag.Items.Where(i => i.Template.Name == "T4_SHARD_CRYSTAL").Sum(i => i.Count) == 20,
-              "GM season end of LOCAL@0 (points from a GM only): kept as #1 and paid, the season at 0 again, no member reward (nobody took part)");
+              "GM season end of the repeated SEASON_34 (points from a GM only): kept as #1 and paid, the season at 0 again, no member reward (nobody took part)");
 
         var id = g.Id;
         town.Restart();

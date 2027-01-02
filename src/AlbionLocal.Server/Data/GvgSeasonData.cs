@@ -178,9 +178,10 @@ public sealed class GvgSeasonData
     /// last client season's end (n counts from 0 there; a gap between two client seasons falls into a local season of a negative n).
     /// A local season takes the last client season's table, brackets and might categories.
     /// </summary>
-    public GvgSeason Current(DateTime utc, int localDays)
+    public GvgSeason Current(DateTime utc, int localDays, bool rollover = false)
     {
         if (ClientSeason(utc) is { } client) return client;
+        if (rollover && Rollover(utc) is { } repeated) return repeated;
         var last = Seasons.Count > 0 ? Seasons.MaxBy(s => s.End) : null;
         var anchor = last?.End ?? DefaultLocalStart;
         var span = TimeSpan.FromDays(Math.Max(1, localDays));
@@ -196,10 +197,38 @@ public sealed class GvgSeasonData
         };
     }
 
+    /// <summary>Marks a rollover key: the last client season's key, '@' and the repeat number (GVG_SEASON_34@2).</summary>
+    public const char RolloverSeparator = '@';
+
+    /// <summary>
+    /// After the last client season's end, that season repeated: its index, table, brackets, might and schedule, with its start and end
+    /// moved forward by whole season lengths so that <paramref name="utc"/> is inside. Null before the last season's end or without seasons.
+    /// </summary>
+    public GvgSeason? Rollover(DateTime utc)
+    {
+        if (Seasons.Count == 0 || Seasons.MaxBy(s => s.End) is not { } last || utc < last.End) return null;
+        var length = last.End - last.Start;
+        if (length <= TimeSpan.Zero) return null;
+        var n = (long)Math.Floor((utc - last.Start) / length);
+        if (n < 1) n = 1;
+        return last with
+        {
+            Key = string.Create(CultureInfo.InvariantCulture, $"{last.Key}{RolloverSeparator}{n}"),
+            Start = last.Start + length * n,
+            End = last.Start + length * (n + 1),
+        };
+    }
+
     /// <summary>The season of <paramref name="key"/> (a client uniquename or LOCAL@n; null = neither): a past season's brackets at its close.</summary>
     public GvgSeason? ByKey(string key, int localDays)
     {
         if (Seasons.FirstOrDefault(s => s.Key == key) is { } client) return client;
+        if (key.LastIndexOf(RolloverSeparator) is > 0 and var sep && Seasons.FirstOrDefault(s => s.Key == key[..sep]) is { } repeated
+            && long.TryParse(key.AsSpan(sep + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var repeat) && repeat >= 1)
+        {
+            var length = repeated.End - repeated.Start;
+            return repeated with { Key = key, Start = repeated.Start + length * repeat, End = repeated.Start + length * (repeat + 1) };
+        }
         if (!key.StartsWith("LOCAL@", StringComparison.Ordinal)
             || !long.TryParse(key.AsSpan(6), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) return null;
         var anchor = Seasons.Count > 0 ? Seasons.MaxBy(s => s.End)!.End : DefaultLocalStart;
