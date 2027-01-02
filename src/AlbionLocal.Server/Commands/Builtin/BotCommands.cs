@@ -202,6 +202,73 @@ public static class BotCommands
         ctx.Reply(Inv($"{path.Count - 1} leg(s), {length:0} m (straight {Vector2.Distance(from, to):0} m): '{bot.Character.Name}' walks it"));
     }
 
+    [Command("bot status", Level = AccountLevel.GameMaster, Help = "persistent bot mode, counts, or details for one bot by name")]
+    public static void Status(CommandContext ctx, string? name = null)
+    {
+        var persistent = ctx.World.Bots.Persistent;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            ctx.Reply(persistent.StatusSummary());
+            return;
+        }
+        try { ctx.Reply(persistent.StatusOf(name)); }
+        catch (InvalidOperationException e) { throw new CommandError(e.Message); }
+    }
+
+    [Command("bot wipe", ConsoleOnly = true, Help = "previews or deletes every persistent bot account and character (pass 'confirm' to delete)")]
+    public static void Wipe(CommandContext ctx, string? confirm = null)
+    {
+        var persistent = ctx.World.Bots.Persistent;
+        if (!string.Equals(confirm, "confirm", StringComparison.OrdinalIgnoreCase))
+        {
+            var p = persistent.PreviewWipe();
+            ctx.Reply($"wipe preview: {p.BotCount} persistent bot(s), {p.GuildMemberships} guild membership(s), {p.Friendships} friendship(s), {p.FriendRequests} friend request(s), {p.KillHistoryRows} kill history row(s). Run 'bot wipe confirm' to delete them.");
+            return;
+        }
+        var (res, backup) = persistent.Wipe(suspend: true, takeBackup: true);
+        var backupNote = backup is null ? "" : $"; backup saved to {backup}";
+        ctx.Reply($"wiped {res.AccountsDeleted} bot account(s) and {res.CharactersDeleted} bot character(s); persistent bot creation suspended until 'bot create'{backupNote}");
+    }
+
+    [Command("bot create", ConsoleOnly = true, Help = "clears any wipe suspension and creates the configured persistent bot population")]
+    public static void CreatePersistent(CommandContext ctx)
+    {
+        var persistent = ctx.World.Bots.Persistent;
+        var created = persistent.Create();
+        ctx.Reply($"created {created} persistent bot(s); {persistent.StatusSummary()}");
+    }
+
+    [Command("bot reset", ConsoleOnly = true, Help = "wipes and recreates all persistent bots ('bot reset confirm') or one bot ('bot reset <name> confirm')")]
+    public static void ResetPersistent(CommandContext ctx, string first, string? second = null)
+    {
+        var persistent = ctx.World.Bots.Persistent;
+        if (second is null && string.Equals(first, "confirm", StringComparison.OrdinalIgnoreCase))
+        {
+            var (wiped, created, backup) = persistent.ResetAll();
+            var backupNote = backup is null ? "" : $"; backup saved to {backup}";
+            ctx.Reply($"reset all persistent bots: wiped {wiped.CharactersDeleted}, created {created}{backupNote}");
+            return;
+        }
+        if (string.Equals(second, "confirm", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var recreated = persistent.ResetOne(first);
+                ctx.Reply($"reset persistent bot '{first}' -> recreated as '{recreated}'");
+            }
+            catch (InvalidOperationException e) { throw new CommandError(e.Message); }
+            return;
+        }
+        throw new CommandError("usage: 'bot reset confirm' (all) or 'bot reset <name> confirm' (one)");
+    }
+
+    [Command("bot save", ConsoleOnly = true, Help = "saves all visible persistent bots and metadata now")]
+    public static void SavePersistent(CommandContext ctx)
+    {
+        var n = ctx.World.Bots.Persistent.SaveAllNow();
+        ctx.Reply($"saved {n} visible persistent bot(s)");
+    }
+
     private static Map MapOf(Player player) => player.Map is { Grid: not null } map ? map
         : throw new CommandError($"cluster {player.Map?.Cluster ?? player.Character.Cluster} has no world objects (yet)");
 }

@@ -128,6 +128,8 @@ public sealed partial class Guilds
 
     private Player? Online(Guid character) => world.Parties.Online(character);
 
+    private bool IsMemberOnline(Guid character) => Online(character) is not null || world.Bots.Persistent.IsOnline(character);
+
     private DateTime UtcNow => new(world.GameNow, DateTimeKind.Utc);
 
     /// <summary>The joined player called <paramref name="name"/> (case-insensitive), the newest one; null when none.</summary>
@@ -186,11 +188,11 @@ public sealed partial class Guilds
     public GuildUpdateEvent FullUpdate(Guild g, bool tutorial)
     {
         var now = world.GameNow;
-        var players = g.Members.Select(m => (m, p: Online(m.Id))).ToList();
+        var players = g.Members.Select(m => (m, p: Online(m.Id), on: IsMemberOnline(m.Id))).ToList();
         // The offline members' portraits: the social profile cache, the uncached ones in one narrow read (no character loads).
         var stored = world.Social.StoredProfiles([.. players.Where(x => x.p is null).Select(x => x.m.Id)]);
-        var rows = players.Select(x => (x.m, x.p, portrait: Portrait(x.p, stored.GetValueOrDefault(x.m.Id))))
-            .OrderBy(x => x.p is null).ToList();
+        var rows = players.Select(x => (x.m, x.p, x.on, portrait: Portrait(x.p, stored.GetValueOrDefault(x.m.Id))))
+            .OrderBy(x => !x.on).ToList();
         var logo = g.Logo;
         var alliance = world.Alliances.OfGuild(g.Id);
         return new GuildUpdateEvent
@@ -198,8 +200,8 @@ public sealed partial class Guilds
             cf1 = g.Id,
             cf2 = [.. rows.Select(x => x.m.Id)],                                   // [1]
             cf3 = [.. rows.Select(x => x.m.Name)],                                 // [2]
-            cf4 = [.. rows.Select(x => x.p is not null)],                          // [3]
-            cf5 = [.. rows.Select(x => x.p is not null ? now : x.m.LastSeen.Ticks)], // [4] GameTimeStamp[]
+            cf4 = [.. rows.Select(x => x.on)],                                     // [3]
+            cf5 = [.. rows.Select(x => x.on ? now : x.m.LastSeen.Ticks)],          // [4] GameTimeStamp[]
             cf6 = [.. rows.Select(x => (byte)x.m.Role)],                           // [5] GuildRole[]
             cf7 = [.. rows.Select(x => x.portrait.Body)],                          // [6] the character body
             cf8 = [.. rows.Select(x => x.portrait.Avatar)],                        // [7] the avatar
@@ -678,6 +680,23 @@ public sealed partial class Guilds
         _invites.Remove(character);
         if (Of(character) is not { } g) return;
         var m = g.Find(character)!;
+        m.LastSeen = UtcNow;
+        SendTo(g, PlayerUpdate(m, KindUpdate, online: false), except: character);
+        Save(g);
+    }
+
+    /// <summary>Notifies online guild members that a persistent bot entered its scheduled online session.</summary>
+    public void BotOnline(Guid character)
+    {
+        if (!Enabled || Of(character) is not { } g || g.Find(character) is not { } m) return;
+        SendTo(g, PlayerUpdate(m, KindUpdate, online: true), except: character);
+    }
+
+    /// <summary>Notifies online guild members that a persistent bot left its scheduled online session.</summary>
+    public void BotOffline(Guid character)
+    {
+        _invites.Remove(character);
+        if (!Enabled || Of(character) is not { } g || g.Find(character) is not { } m) return;
         m.LastSeen = UtcNow;
         SendTo(g, PlayerUpdate(m, KindUpdate, online: false), except: character);
         Save(g);

@@ -104,7 +104,7 @@ public sealed partial class Guilds
         };
     }
 
-    private int OnlineCount(Guild g) => g.Members.Count(m => Online(m.Id) is not null);
+    private int OnlineCount(Guild g) => g.Members.Count(m => IsMemberOnline(m.Id));
 
     // ---- the finder's lists (SPEC §1.2) ----
 

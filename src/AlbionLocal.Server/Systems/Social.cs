@@ -98,7 +98,7 @@ public sealed class Social
     /// <summary>The joined player of <paramref name="character"/> on any map; null while it changes cluster or is logged out.</summary>
     private Player? Playing(Guid character) => world.Parties.Online(character);
 
-    private bool Online(Guid character) => _online.Contains(character) || Playing(character) is not null;
+    private bool Online(Guid character) => _online.Contains(character) || Playing(character) is not null || world.Bots.Persistent.IsOnline(character);
 
     /// <summary>An event to the joined player of <paramref name="character"/>; one online without a player (a cluster change) gets its lists again at its next Join.</summary>
     private void Send(Guid character, AlbionEvent e)
@@ -247,6 +247,29 @@ public sealed class Social
     {
         _profiles[c.Id] = ProfileOf(c);
         Offline(c.Id, c.Name, DateTime.UtcNow.Ticks);
+    }
+
+    /// <summary>Clears a cached negative profile lookup when a persistent bot character is created.</summary>
+    public void ClearNoRow(Guid character) => _noRow.Remove(character);
+
+    /// <summary>Notifies online friends that a persistent bot entered its scheduled online session.</summary>
+    public void BotOnline(Guid character, string name)
+    {
+        _noRow.Remove(character);
+        var friends = FriendsOf(character);
+        if (friends.Count == 0) return;
+        var ev = new FriendOnlineStatusEvent { cbt = true, cbu = character, cbv = name };
+        foreach (var f in friends) Send(f, ev);
+    }
+
+    /// <summary>Notifies online friends that a persistent bot left its scheduled online session.</summary>
+    public void BotOffline(Guid character, string name, long leftAt)
+    {
+        if (_profiles.TryGetValue(character, out var p)) _profiles[character] = p with { LastLeftAt = leftAt };
+        var friends = FriendsOf(character);
+        if (friends.Count == 0) return;
+        var ev = new FriendOnlineStatusEvent { cbu = character, cbv = name, Extra = new() { [0] = false } };
+        foreach (var f in friends) Send(f, ev);
     }
 
     private void Offline(Guid character, string name, long leftAt)
