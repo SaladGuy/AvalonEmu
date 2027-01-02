@@ -52,6 +52,15 @@ public sealed class Player(WorldSession session, World world, long id, Character
     /// <summary>Whether this player is a bot (<see cref="Bot"/>).</summary>
     public bool IsBot => Bot is not null;
 
+    /// <summary>Whether this player is a persistent saved bot (not transient).</summary>
+    public bool IsPersistentBot => Bot is not null && !Character.Transient;
+
+    /// <summary>Avatar id for wire events: canonical Character.Template for humans and persistent bots, BotInfo.Avatar for transient bots.</summary>
+    public int VisibleAvatar => Character.Transient ? (Bot?.Avatar ?? 0) : Character.Template;
+
+    /// <summary>Body template id for wire events: canonical Character.Appearance for humans and persistent bots, Character.Template for transient bots.</summary>
+    public byte VisibleAppearance => Character.Transient ? (byte)Character.Template : Character.Appearance;
+
     /// <summary>StageN companions: a bot a player hired (<see cref="BotRole.Companion"/>): a party member that fights mobs, never players.</summary>
     public bool IsCompanion => Bot is { Role: BotRole.Companion };
 
@@ -312,9 +321,9 @@ public sealed class Player(WorldSession session, World world, long id, Character
         ResourceBar hp = Health, en = Energy, mount = MountHealth;
         var e = new NewCharacterEvent
         {
-            cvx = Id, cvy = c.Name ?? "", cvz = IsBot ? 0 : c.Template,
-            cv0 = IsBot ? 0 : c.AvatarRing,                                                                  // [3] the avatar ring (csc.v reads atd +0x24)
-            cv1 = IsBot ? c.Template : c.Appearance,
+            cvx = Id, cvy = c.Name ?? "", cvz = VisibleAvatar,
+            cv0 = Character.Transient ? 0 : c.AvatarRing,                                                    // [3] the avatar ring (csc.v reads atd +0x24)
+            cv1 = VisibleAppearance,
             cv2 = look ? c.Customization : null, cv3 = look ? c.Clothes : null, cv4 = c.Id,
             cwb = position, cwc = target, cwf = stamp, cwg = direction, cwh = speed,                        // [14] [15] [18] [19] [20]
             cwj = hp.Value, cwk = hp.Max, cwl = hp.RegenCap, cwm = hp.RegenPerSecond, cwn = hp.Stamp,        // [22-26]
@@ -327,7 +336,6 @@ public sealed class Player(WorldSession session, World world, long id, Character
             cxi = IsBot ? 0 : World.Factions.RankIndex(c),                                                   // [57] the nameplate faction rank (stageR fw-campaign)
         };
         World.Guilds.Apply(e, c.Id); // 8, 9, 44-51: the guild over the nameplate (stageH guilds SPEC §2.7)
-        if (Bot is { Avatar: > 0 } bot) e.cvz = bot.Avatar; // [2] stage I: a bot's avatar (index into avatars.xml)
         if (Inventory.Equipment[MountSlot] is not null)
         {
             e.cwt = mount.Value; e.cwu = mount.Max; e.cwv = mount.RegenCap; e.cww = mount.RegenPerSecond; e.cwx = mount.Stamp; // [32-36]

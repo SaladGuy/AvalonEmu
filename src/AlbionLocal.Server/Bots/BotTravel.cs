@@ -116,6 +116,7 @@ public sealed partial class BotManager
         info.Slot = null;
         if (info.Identity is { } id) _away.Add(id); // held while it travels: no slot takes it meanwhile
         var arrive = now + Seconds(Options.TravelSeconds);
+        if (bot.IsPersistentBot) Persistent.OnTravelDepart(bot);
         _transit.Add(new BotTraveller(bot, map.Cluster, target.Cluster, exit.Target, arrive));
         Log.Debug("bots", string.Create(CultureInfo.InvariantCulture,
             $"map {map.Cluster}: bot '{bot.Character.Name}' ({info.PersonaId}) travels to {target.Cluster}{(info.Homing ? $" on its way home to {info.HomeCity}" : "")}, there in {(arrive - now).TotalSeconds:0.#} s"));
@@ -193,6 +194,7 @@ public sealed partial class BotManager
             }
         }
         (brain as CityBrain)?.Begin(null, now);
+        if (bot.IsPersistentBot) Persistent.OnTravelArrive(bot, map.Cluster);
         bot.Visibility.Join(map, at);
         bot.Visibility.AnnounceSelf();
         Log.Debug("bots", string.Create(CultureInfo.InvariantCulture,
@@ -215,6 +217,7 @@ public sealed partial class BotManager
     private void Drop(BotTraveller t, string why)
     {
         var bot = t.Bot;
+        if (bot.IsPersistentBot) Persistent.OnTravelDrop(bot);
         _live.Remove(bot.Character.Name);
         _total--;
         if (bot.Bot?.Identity is { } id) _away.Remove(id);

@@ -155,7 +155,7 @@ public sealed partial class Parties(World world)
     }
 
     private static PartyMember MemberOf(Player p) =>
-        new(p.Character.Id, p.Character.Name ?? "", p.Character.Appearance, p.Character.Template, p.Character.AvatarRing, p.Character.Faction);
+        new(p.Character.Id, p.Character.Name ?? "", p.VisibleAppearance, p.VisibleAvatar, p.Character.AvatarRing, p.Character.Faction);
 
     /// <summary>
     /// An event to every member of <paramref name="party"/> that plays (<see cref="Online"/>), but <paramref name="except"/>; one
@@ -303,8 +303,8 @@ public sealed partial class Parties(World world)
         // Bot-party: a world bot joins as its inviter's companion member (no client, never offline, never the leader: Companions.Recruit).
         var joiner = invitee.Bot is null
             ? MemberOf(invitee)
-            : new PartyMember(me, invitee.Character.Name ?? "", invitee.Character.Appearance,
-                invitee.Character.Template, invitee.Character.AvatarRing, invitee.Character.Faction) { Owner = invite.Inviter };
+            : new PartyMember(me, invitee.Character.Name ?? "", invitee.VisibleAppearance,
+                invitee.VisibleAvatar, invitee.Character.AvatarRing, invitee.Character.Faction) { Owner = invite.Inviter };
         var created = party is null;
         party = Admit(party, inviter, invitee, joiner); // a new party without an inviter player was refused above
         inviter?.Session.Send(Answer(invite.InviteeName, true, false, NoReason));

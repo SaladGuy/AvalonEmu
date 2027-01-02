@@ -35,7 +35,7 @@ public sealed class World : IDisposable
         StatCalculator = gameData is null ? null : new StatCalculator(gameData);
         UnlockAll = gameData is null ? null : Progression.UnlockAll(gameData);
         Scripts = scripts ?? ScriptRegistry.Build(items);
-        Saves = new SaveScheduler(characters, StorePosition);
+        Saves = new SaveScheduler(characters, StorePosition, TimeSpan.FromSeconds(config.Bots.PersistentSaveSeconds));
         Market = characters as IMarketStore;
         Mail = characters as IMailStore;
         ItemValues = new ItemValues(items);
@@ -918,6 +918,7 @@ public sealed class World : IDisposable
                 p.Character.LastLeftAt = GameNow;
                 Saves.MarkDirty(p.Character);
             }
+            Bots.Persistent.SaveAllOnShutdown();
             Saves.SaveAll();
         }
         Saves.Dispose();
@@ -926,6 +927,11 @@ public sealed class World : IDisposable
     /// <summary>Before a snapshot: a joined character's position is where its player's walk has got to by now.</summary>
     private void StorePosition(Character c)
     {
+        if (c.IsBotAccount && Bots.Persistent.FindVisible(c.Id) is { } bot && bot.Character == c)
+        {
+            Bots.Persistent.RefreshCharacter(bot);
+            return;
+        }
         foreach (var map in Maps.Maps)
             foreach (var player in map.Players.Values)
                 if (player.Character == c) player.StorePosition(DateTime.UtcNow);

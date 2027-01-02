@@ -50,6 +50,23 @@ public sealed partial class WorldSession(IPeer peer, World world) : AlbionSessio
         Status = SessionStatus.InWorld;
     }
 
+    /// <summary>Loads a persistent bot's saved equipment and bag without sending any network events, keeping passives empty.</summary>
+    internal Inventory LoadBotInventory(Character c)
+    {
+        var usable = SpellUsable(world.UnlockAll);
+        Item? Create(InventoryItem saved)
+        {
+            if (world.Items.Find(saved.Name) is not { } type || !type.CanCreate) return null;
+            var (active, _) = Selection(type.Name, saved, usable);
+            return new Item(world.ObjectIds.Next(), type, saved.Count, Math.Max(saved.Quality, 1), saved.Durability ?? type.FullDurabilityRaw, active, [], saved)
+            {
+                JournalFame = type.IsJournal ? Math.Clamp(saved.Fame ?? Item.DefaultFame(type), 0, type.Journal!.MaxFame) : 0,
+                Soul = type.IsEquipment ? saved.Soul : null,
+            };
+        }
+        return Inventory.Load(c, Create);
+    }
+
     /// <summary>
     /// One item of a bot's gear (SPEC D10): quality 1, full durability, a full active spell choice (the default selection, and in every
     /// slot it leaves to the player, -1, a random usable candidate: a bot casts its whole kit, stageJ pvp-spells SPEC §2.9; stageM bots: a

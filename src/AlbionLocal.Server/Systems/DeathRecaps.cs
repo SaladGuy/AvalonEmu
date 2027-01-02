@@ -188,8 +188,8 @@ public sealed class DeathRecaps(World world)
             case Player p:
             {
                 var main = p.Inventory.Equipment[0];
-                var avatar = p.Bot is { } bot ? bot.Avatar : p.Character.Template;
-                return new Causer(p.Character.Name ?? "", p.Character.Appearance == 1 ? "HUMAN_FEMALE" : "HUMAN_MALE", 0,
+                var avatar = p.VisibleAvatar;
+                return new Causer(p.Character.Name ?? "", p.VisibleAppearance == 1 ? "HUMAN_FEMALE" : "HUMAN_MALE", 0,
                     avatar is >= 0 and <= 98 ? $"AVATAR_{avatar + 1:00}" : "AVATAR_01", "RING1", p.Flag, main is null ? 0 : main.Template.Index,
                     (short)(main?.Quality ?? 0), self ? CauserLocalPlayer : CauserPlayer, world.Guilds.Of(p.Character.Id)?.Name ?? "",
                     (float)Expeditions.AverageItemPower(p), buckets);
